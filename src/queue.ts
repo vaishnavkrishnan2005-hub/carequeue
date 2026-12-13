@@ -1,32 +1,57 @@
-export const FIRST = 12;
-export const LAST = 18;
-export const PATIENT = 16;
-export const TOKENS = Array.from({ length: LAST - FIRST + 1 }, (_, i) => i + FIRST);
-export const MIN_DURATION = 1;
-export const MAX_DURATION = 30;
-
-export type Queue = { current: number; minutes: number; version: number };
-export type Action = { type: "next" } | { type: "reset" } | { type: "duration"; minutes: number };
-export const INITIAL: Queue = { current: FIRST, minutes: 5, version: 0 };
-export const token = (n: number) => "A" + String(n).padStart(3, "0");
-
-export function validAction(a: unknown): a is Action {
-  if (!a || typeof a !== "object" || !("type" in a)) return false;
-  if (a.type === "reset" || a.type === "next") return true;
-  return a.type === "duration" && "minutes" in a && typeof a.minutes === "number"
-    && Number.isInteger(a.minutes) && a.minutes >= MIN_DURATION && a.minutes <= MAX_DURATION;
+export const rooms=['04','05','06'], clinics=['General Medicine','General Medicine','ENT']
+export const ids=(prefix:string,start:number,count:number)=>Array.from({length:count},(_,i)=>prefix+String(start+i).padStart(3,'0'))
+function line(list:string[],minutes:number){
+ return {list,minutes,automatic:false,elapsed:0,delay:0,missed:[] as string[],done:[] as string[],history:[minutes-1,minutes+1,minutes,minutes-1,minutes+1],skips:0,returns:0}
 }
-
-export function apply(q: Queue, a: Action): Queue {
-  const version = q.version + 1;
-  if (a.type === "reset") return { ...INITIAL, version };
-  if (a.type === "duration") return { ...q, minutes: a.minutes, version };
-  return { ...q, current: Math.min(LAST + 1, q.current + 1), version };
+export function initial(){
+ return {version:0,sel:'A016',lines:[line(ids('A',12,7),5),line(ids('B',8,3),4),line(ids('C',4,5),7)],ratings:{} as Record<string,number>,
+ visits:[] as {id:string,room:number,duration:number,wait:number,predicted:number}[], waited:{} as Record<string,number>, predictions:{} as Record<string,number>}
 }
-
-export function estimate(q: Queue, patient = PATIENT) {
-  // Consecutive tokens, a single clinician, no skipped entries.
-  const ahead = Math.max(0, patient - q.current);
-  const status = q.current < patient ? "waiting" : q.current === patient ? "serving" : "completed";
-  return { ahead, wait: ahead * q.minutes, status, finished: q.current > LAST };
+export type State=ReturnType<typeof initial>
+export type Line=State['lines'][number]
+export const all=(l:Line)=>[...l.list,...l.missed,...l.done]
+export const where=(s:State,id:string)=>s.lines.findIndex(l=>all(l).includes(id))
+export const avg=(l:Line)=>l.automatic?Math.round(l.history.reduce((a,b)=>a+b,0)/l.history.length):l.minutes
+export function estimate(l:Line,id:string){
+ const ahead=l.list.indexOf(id)
+ if(ahead<0)return {ahead:0,wait:0,status:l.missed.includes(id)?'missed':l.done.includes(id)?'done':'unknown'}
+ return {ahead,wait:Math.max(0,ahead*avg(l)- (ahead?Math.min(l.elapsed,avg(l)):0))+l.delay,status:ahead?'waiting':l.delay?'paused':'serving'}
+}
+export const limit=(n:number,max=30)=>Math.min(max,Math.max(1,Math.round(n)||1))
+export function update(prev:State,type:string,r=0,value:any=null){
+ const s=type==='reset'?initial():structuredClone(prev)
+ s.version=prev.version+1
+ const l=s.lines[r], id=l.list[0], n=limit(+value)
+ for(const a of s.lines)for(const t of a.list)s.predictions[t]??=estimate(a,t).wait
+ function pass(t:number,includeFirst=false){
+  for(const x of l.list.slice(includeFirst?0:1))s.waited[x]=(s.waited[x]||0)+t
+ }
+ if(type==='issue'){
+  const prefix='ABC'[r],last=Math.max(0,...s.lines.flatMap(all).filter(x=>x.startsWith(prefix)).map(x=>+x.slice(1)))
+  if(last<999){s.sel=prefix+String(last+1).padStart(3,'0');l.list.push(s.sel);s.predictions[s.sel]=estimate(l,s.sel).wait}
+ }
+ if(type==='select'&&where(s,value)>=0)s.sel=value
+ if(type==='duration'){l.minutes=n;l.automatic=false}
+ if(type==='auto')l.automatic=!l.automatic
+ if(type==='pause'&&id)l.delay=n
+ if(type==='resume')l.delay=0
+ if(type==='tick'&&id){
+  if(l.delay){pass(1,true);l.delay--}
+  else if(l.elapsed<30){pass(1);l.elapsed++}
+ }
+ if(type==='next'&&id&&!l.delay){
+  const duration=Math.max(l.elapsed,limit(value||l.elapsed||avg(l)))
+  pass(duration-l.elapsed)
+  l.history=[...l.history.slice(-4),duration]
+  s.visits.push({id,room:r,duration,wait:s.waited[id]||0,predicted:s.predictions[id]})
+  l.list.shift();l.done.push(id);l.elapsed=0
+ }
+ if(type==='miss'&&id&&!l.delay){l.missed.push(l.list.shift()!);l.elapsed=0;l.skips++}
+ if(type==='return'&&l.missed.includes(value)){
+  l.missed.splice(l.missed.indexOf(value),1);l.list.splice(2,0,value);l.returns++
+ }
+ if(type==='priority'&&l.list.indexOf(value)>0){l.list.splice(l.list.indexOf(value),1);l.list.splice(1,0,value)}
+ if(type==='move'&&r<2&&l.list.indexOf(value)>0){l.list.splice(l.list.indexOf(value),1);s.lines[1-r].list.push(value)}
+ if(type==='rate'&&l.done.includes(s.sel))s.ratings[s.sel]=limit(n,5)
+ return s
 }

@@ -14,7 +14,7 @@ const js=esbuild.buildSync({
  define:{'process.env.NODE_ENV':'"production"'},target:['es2020'],platform:'browser'
 }).outputFiles[0].text
 const css=read('src/style.css').replace('/dm-sans.woff2',font)
-const notice=['react','react-dom','scheduler','lucide-react'].map(m=>m+'\n'+read(path.join(deps,m,'LICENSE'))).concat(read('src/assets/DM-Sans-LICENSE.txt')).join('\n\n').replaceAll('--','—')
+const notice=['react','react-dom','scheduler','lucide-react','jsqr'].map(m=>m+'\n'+read(path.join(deps,m,'LICENSE'))).concat(read('src/assets/DM-Sans-LICENSE.txt'),read('src/assets/QR-LICENSE.txt')).join('\n\n').replaceAll('--','—')
 const html=['<!doctype html>','<html lang="en"><head><meta charset="utf-8">','<meta name="viewport" content="width=device-width,initial-scale=1">','<meta name="theme-color" content="#007e73">','<meta name="description" content="An interactive demonstration of outpatient tokens and waiting-time estimates with simulated data.">','<title>CareQueue | Smart Hospital Queue Management System</title>','<link rel="icon" href="'+icon+'">','<style>'+css+'</style></head>','<body><div id="app"></div><noscript>Enable JavaScript to run the CareQueue simulation.</noscript>','<script>'+js.replaceAll('</script','<\\/script')+'</script>','<!-- Third-party licenses\n'+notice+'\n-->','</body></html>'].join('\n')
 fs.writeFileSync('index.html',html)
 console.log('Built index.html',Buffer.byteLength(html),'bytes')

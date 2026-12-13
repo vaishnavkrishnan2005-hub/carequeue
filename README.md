@@ -1,30 +1,29 @@
-# CareQueue
+# CareQueue · Smart Hospital Queue Management System
 
-[Open the patient view](https://vaishnavkrishnan2005-hub.github.io/carequeue/) · [Open the staff view](https://vaishnavkrishnan2005-hub.github.io/carequeue/#staff)
+[Patient](https://vaishnavkrishnan2005-hub.github.io/carequeue/) · [Staff](https://vaishnavkrishnan2005-hub.github.io/carequeue/#staff) · [Kiosk](https://vaishnavkrishnan2005-hub.github.io/carequeue/#kiosk) · [Waiting room](https://vaishnavkrishnan2005-hub.github.io/carequeue/#display) · [Insights](https://vaishnavkrishnan2005-hub.github.io/carequeue/#admin)
 
-CareQueue is a Smart Hospital Queue Management System demonstration for a Socially Relevant Project (SRP). It uses seven simulated tokens, A012 to A018. It accepts no patient names, contact details or medical information.
+An SRP prototype using simulated tokens only. No names, contact information or medical details are needed. Each browser has its own queue. Use two tabs of the **same browser profile on the same device** to keep views synchronized. A phone can demonstrate every view independently.
 
-## Try the demo
+## Two-minute presentation
 
-1. Open the patient and staff links in two tabs of the same browser on one device. You can also switch between views on one screen.
-2. Select **Reset demo**. The doctor is seeing A012 and the patient is A016.
-3. In **Staff view**, change the consultation time from five minutes to six. The predicted wait increases from 20 to 24 minutes.
-4. Select **Call next token** four times. The estimate drops to 18, 12, 6 and finally 0 minutes. At A016 the patient is directed to Room 04.
-5. Advance once more to show a completed visit, or reset to repeat the demo.
+1. Select **Reset demo**. Room 04 is serving A012. The patient with A016 has four people ahead and a 20-minute estimate.
+2. In **Staff**, select **Issue token**. Show A019 on screen or say the number aloud. Printing is optional. The QR code contains the token number only.
+3. Select **Open kiosk**. Press **A**, **0**, **1**, **9**, **OK**. The OLED simulation shows Room 04, A012, seven people ahead and 35 minutes. Try Malayalam or Hindi and **Read aloud**. Speech depends on installed voices. QR scanning requires camera access and a token issued in this browser.
+4. Return to **Staff**. Start a 10-minute break. Check the kiosk again for 45 minutes. Resume, mark A012 absent, then select **Rejoin queue**. A012 returns behind A013 and A014. Staff can also prioritize a waiting token or move it between General Medicine rooms with the patient's agreement.
+5. Select **Auto average**, set **Visit length** to 9 and call the next token. The last five visits now average 6 minutes. Check **Insights** for simulated wait errors and recovery counts.
+6. Reset again. In two tabs, open Patient and Staff. Call the next token four times. A016 reaches zero and the patient sees a turn alert. Advance once more to rate the completed visit.
 
-## How the estimate works
+## How timing works
 
-**People ahead** is the difference between the patient’s token number and the current token number, with a minimum of zero. **Estimated wait** is the number of people ahead multiplied by the average consultation time.
+The queue counts active people ahead in service order, including the current patient. The wait equals this count times the average visit duration, less elapsed consultation time up to one average visit, plus the remaining break. Completed visits show zero. Missed tokens have no estimate until restored.
 
-For A016 while A012 is being served, the four people ahead are A012, A013, A014 and A015. At five minutes each, the estimate is 20 minutes. The calculation assumes a single doctor, sequential tokens and a full consultation for the person being seen. Real consultation times vary.
+Time advances through staff actions. Each room has its own simulated clock. Use **+1 min** to advance one minute, or complete a visit to record its length. The starting five durations are illustrative. Automatic mode uses a rolling mean of five visits rounded to whole minutes. Manual mode accepts 1 to 30 minutes. Insights compares the initial prediction with simulated waiting time at service, including missed periods. These are demonstration figures.
 
-## How it runs
+## Prototype and code
 
-GitHub Pages serves a self-contained [index.html](index.html). Each browser keeps its own simulation. Tabs share updates on the same device and browser profile. A visitor on another device can try the demo independently.
+- [Optional ESP32 keypad and OLED setup](hardware/README.md)
+- [Queue logic](src/queue.ts) and [tests](test.mjs)
+- [Patient, staff, kiosk and display screens](src/page.tsx)
+- [Browser storage](src/local.ts) and [USB connection](src/serial.tsx)
 
-- [Queue logic](src/queue.ts) contains the token sequence, calculation and reset rules.
-- [Browser state](src/local.ts) keeps the two views synchronized.
-- [User interface](src/page.tsx) contains the patient and staff screens.
-- [Tests](test.mjs) check every position and consultation duration, including arrival and completion.
-
-To rebuild from source, use Node.js 24, run `npm install`, then `npm test` and `npm run build`. The generated page includes its illustrations, font, scripts and third-party notices.
+GitHub Pages serves the bundled index.html. To rebuild with Node.js 24, run `npm install`, `npm test` and `npm run build`. The page includes its font, illustration, JavaScript and third-party licenses. This is a demonstration, with no production access controls.
