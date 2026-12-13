@@ -4,6 +4,7 @@ export function oledLines(s:any,id:string){
  const r=where(s,id)
  if(r<0)return ['TOKEN NOT FOUND','Check number','Try again','']
  const l=s.lines[r],e=estimate(l,id)
+ if(e.status==='halted')return [id+'    ROOM 0'+(4+r),'CALLS HALTED','Wait for update','See counter']
  return [id+'    ROOM 0'+(4+r),l.delay?'BREAK '+l.delay+' min':'NOW  '+(l.list[0]||'---'),e.status==='missed'?'MISSED TOKEN':e.status==='done'?'VISIT COMPLETE':e.status==='serving'?'YOUR TURN':e.ahead+' ahead',e.status==='missed'?'See counter':e.status==='serving'?'Go to room 0'+(4+r):'WAIT  '+e.wait+' min']
 }
 export function SerialPanel({s}:any){

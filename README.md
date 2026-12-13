@@ -1,33 +1,40 @@
 # CareQueue · Smart Hospital Queue Management System
 
-[Patient](https://vaishnavkrishnan2005-hub.github.io/carequeue/) · [Staff](https://vaishnavkrishnan2005-hub.github.io/carequeue/#staff) · [Kiosk](https://vaishnavkrishnan2005-hub.github.io/carequeue/#kiosk) · [Waiting room](https://vaishnavkrishnan2005-hub.github.io/carequeue/#display) · [Insights](https://vaishnavkrishnan2005-hub.github.io/carequeue/#admin)
+[Patient and booking](https://vaishnavkrishnan2005-hub.github.io/carequeue/#patient) · [Staff sign-in](https://vaishnavkrishnan2005-hub.github.io/carequeue/#staff) · [Kiosk](https://vaishnavkrishnan2005-hub.github.io/carequeue/#kiosk) · [Waiting room](https://vaishnavkrishnan2005-hub.github.io/carequeue/#display) · [Hardware guide](hardware/README.md)
 
-An SRP prototype using simulated tokens only. No names, contact information or medical details are needed. Each browser has its own queue. Use two tabs of the **same browser profile on the same device** to keep views synchronized. A phone can demonstrate every view independently.
+This SRP prototype uses simulated tokens only. All visitors share one demo queue across phones, laptops and compatible boards. Never enter names, contact information or medical data. The service is intended for demonstrations. Public booking is anonymous and simulated feedback can be entered for completed tokens.
 
-## Two-minute presentation
+## How to present it
 
-1. Select **Reset demo**. Room 04 is serving A012. The patient with A016 has four people ahead and a 20-minute estimate.
-2. In **Staff**, select **Issue token**. Show A019 on screen or say the number aloud. Printing is optional. The QR code contains the token number only.
-3. Select **Open kiosk**. Press **A**, **0**, **1**, **9**, **OK**. The OLED simulation shows Room 04, A012, seven people ahead and 35 minutes. Try Malayalam or Hindi and **Read aloud**. English and Hindi speech depend on installed voices. QR scanning requires camera access and a token issued in this browser.
-4. Return to **Staff**. Start a 10-minute break. Check the kiosk again for 45 minutes. Resume, mark A012 absent, then select **Rejoin queue**. A012 returns behind A013 and A014. Staff can also prioritize a waiting token or move it between General Medicine rooms with the patient's agreement.
-5. Select **Auto average**, set **Visit length** to 9 and call the next token. The last five visits now average 6 minutes. Check **Insights** for simulated wait errors and recovery counts.
-6. Reset again. In two tabs, open Patient and Staff. Call the next token four times. A016 reaches zero and the patient sees a turn alert. Advance once more to rate the completed visit.
+1. On a laptop select **Staff sign in** and enter the code from your private sheet. Keep this screen separate from the patient device. **Staff** and **Insights** require the staff code. Reset is available only in desk mode and affects everyone using the demo.
+2. Select **Reset demo**. Open the patient view on a phone. In Room 04, A012 is being seen. A016 has four people ahead, including the current consultation. Four visits at five minutes each give a 20-minute wait.
+3. Tap **Book token**, select Room 04 and confirm. At the same time have someone select **Issue token** on the desk, or press the physical Walk-in button if hardware is in control. A walk-in and online booking arriving together get A019 and A020 respectively. The staff service order shows the source of new tokens. The patient can track the new number or print the QR slip.
+4. On the kiosk enter A, 0, 2, 0, OK to look up A020. With A012 still current the wait is 40 minutes. Try Malayalam and **Read aloud**. Change the average on the desk and watch the updated estimate on the phone.
+5. Mark A012 absent. A013 becomes current. **Repeat** announces A013 again. **Recall** puts A012 immediately after A013. **Rejoin queue** retains the original gentler placement behind up to two active tokens. A separate Display tab with sound enabled can play calls, or use the ESP32 speaker.
+6. If the boards are installed, select **Switch to hardware**. The desk becomes a live monitor. Advance with the doctor’s button. Use **Take over at desk** if equipment fails. The same queue, missed list, estimates and any emergency halt survive. The boards can still display updates. A control change invalidates older commands. Never reset during a handover.
+7. Reset in desk mode. Track A016 and advance four times to demonstrate 20, 15, 10, 5 and 0 minutes, then the turn alert. End the consultation, rate the visit on the phone and view **Insights** on the laptop. Sign out before handing over the device.
 
-## How timing works
+## Booking and timing
 
-The queue counts active people ahead in service order, including the current patient. The wait equals this count times the average visit duration, less elapsed consultation time up to one average visit, plus the remaining break. Completed visits show zero. Missed tokens have no estimate until restored.
+Each room has an independent service order. The service assigns a walk-in number immediately. An online request stays provisional for one second from its first successful server submission. Requests that reach the server during this window at the same counter take priority. A walk-in arriving just before an online request has already been assigned a number. Once finalized, numbers are never changed. An idempotency key prevents retries of the same request from creating a second token. A conditional database update serializes competing changes. Short bursts of anonymous traffic are limited.
 
-Time advances through staff actions. Each room has its own simulated clock. Use **+1 min** to advance one minute, or complete a visit to record its length. The starting five durations are illustrative. Automatic mode uses a rolling mean of five visits rounded to whole minutes. Manual mode accepts 1 to 30 minutes. Insights compares the initial prediction with simulated waiting time at service, including missed periods. These are demonstration figures.
+“Offline” means a person walking up to the counter. This prototype requires internet for both methods. Taking over at the desk covers a board failure. If the shared service or internet is unavailable the controls pause to avoid two independent queues. Each screen shows the latest response and checks again about every 1.2 seconds while visible. Actual sync time includes network latency. Booking joins the current queue and does not schedule a future appointment.
 
-## Prototype and code
+**Estimated wait = people ahead × average visit length − elapsed time on the current visit + remaining break.**
 
-- [Optional ESP32 keypad and OLED setup](hardware/README.md)
-- [Queue logic](src/queue.ts) and [tests](test.mjs)
-- [Patient, staff, kiosk and display screens](src/page.tsx)
-- [Browser storage](src/local.ts) and [USB connection](src/serial.tsx)
+Elapsed time is capped at one average and is subtracted only when someone is ahead. Staff advance the simulation clock with +1 min or a completed visit. Automatic mode uses the rounded mean of the last five durations, starting with example values. Manual mode accepts 1 to 30 minutes. Completed visits show zero. Missed and halted tokens have no active estimate. Waiting time recorded in Insights excludes time on the missed list. The display is an estimate for a demonstration.
 
-GitHub Pages serves the bundled index.html. To rebuild with Node.js 24, run `npm install`, `npm test` and `npm run build`. The page includes its font, illustration, JavaScript and third-party licenses. This is a demonstration, with no production access controls.
+## Hardware and software
 
-## Malayalam announcements
+- [Three modules and wiring](hardware/README.md), [two-board Arduino sketch](hardware/CareQueueUnits/CareQueueUnits.ino), [speaker microSD files](hardware/CareQueue-Voice.zip), [optional USB kiosk](hardware/KIOSK.md).
+- [Views](src/page.tsx), [queue rules](src/queue.ts), [sync client](src/local.ts), [server handler](src/service.ts), [service tests](service.test.mjs) and [calculation tests](test.mjs).
+- The patient screen remembers the selected number on that device. The shared queue is stored in the hosted service. A browser refresh, leaving the staff screens, signing out or 15 minutes of inactivity locks the desk. Keep the private access sheet separate from GitHub and the presentation.
+- Malayalam uses embedded eSpeak NG speech. English and Hindi use installed device voices on the website. To regenerate web clips, install NumPy, espeakng-loader 0.2.4 and FFmpeg, run `python make-voice.py` and rebuild. Physical speaker files are generated separately.
 
-Select മലയാളം in Patient, Display or Kiosk. The site plays a bundled synthetic voice generated with eSpeak NG. It requires no installed Malayalam voice and makes no audio requests. Select the floating Stop button to interrupt playback. English and Hindi use device voices. To regenerate the Malayalam clips, install numpy, espeakng-loader 0.2.4 and FFmpeg, run `python make-voice.py` and rebuild.
+## Development
+
+GitHub Pages serves the built index.html. With Node.js 24 run `npm ci`, `npm test` and `npm run build`. Tests use in-memory SQLite and disposable credentials. The public front end points to the shared demo. Use an isolated service when experimenting.
+
+The deployed server is separate from Pages. The Worker routes /api/queue to handle(request, env) in src/service.ts with a copy of src/queue.ts. Its DB binding has one table created by the migration in [schema.sql](server/schema.sql). The three secret bindings STAFF_HASH, DOCTOR_HASH and COUNTER_HASH hold lowercase SHA-256 hex digests of independent high-entropy random codes. Changing the bindings requires redeployment. Supply codes only through the operator form or the corresponding private board configuration over HTTPS. No codes are distributed with this repository.
+
+The server checks caller permissions and control mode on changes. Public responses exclude staff visits, device health, feedback data, booking references and command history. Doctor and counter responses contain a compact room snapshot. See [the Worker adapter](server/worker.ts). When self-hosting, change the allowed Pages origin and endpoints in both clients, initialize a new DB and provision your own keys. Updating GitHub alone does not redeploy the server.

@@ -1,0 +1,152 @@
+// CareQueue prototype. A single optimistic transaction serializes all room changes.
+// This module runs only on the queue service. No credentials are built into Pages.
+import {initial,update,all,type State} from './queue.ts'
+type Role='guest'|'staff'|'doctor'|'counter'
+type Pending={key:string,room:number,due:number}
+type Device={seen:number,backup:boolean}
+type Doc={
+ q:State, pending:Pending[], tickets:Record<string,string>, ops:Record<string,number>,
+ devices:Record<string,Device>, burst:number[]
+}
+export const fresh=():Doc=>({q:initial(),pending:[],tickets:{},ops:{},devices:{},burst:[]})
+const origin='https://vaishnavkrishnan2005-hub.github.io'
+const headers={'Cache-Control':'private, no-store','Access-Control-Allow-Origin':origin,'Vary':'Origin','X-Content-Type-Options':'nosniff'}
+const reply=(body:any,status=200)=>Response.json(body,{status,headers})
+const err=(message:string,code=409)=>reply({error:message},code)
+const secure=async(key:string)=>{
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function identify(key:unknown,env:any):Promise<Role|null>{
+ if(key==null||key==='')return 'guest'
+ if(typeof key!=='string'||key.length>100)return null
+ const hash=await secure(key)
+ if(env.STAFF_HASH===hash)return 'staff'
+ if(env.DOCTOR_HASH===hash)return 'doctor'
+ if(env.COUNTER_HASH===hash)return 'counter'
+ return null
+}
+function issue(d:Doc,room:number,key:string,source:string){
+ const before=d.q.lines[room].list.length
+ d.q=update(d.q,'issue',room,source)
+ d.tickets[key]=d.q.lines[room].list.length===before?'full':d.q.sel
+}
+function mature(d:Doc,now:number){
+ const before=d.pending.length
+ d.pending=d.pending.filter(p=>{
+  if(p.due>now)return true
+  issue(d,p.room,p.key,'online')
+  return false
+ })
+ return before!==d.pending.length
+}
+const actions=['next','miss','repeat','recall','halt','unhalt','return','duration','auto','pause','resume','tick','priority','move','reset','mode']
+const doctor=['next','miss','repeat','recall','halt','unhalt']
+const validKey=(key:any)=>typeof key==='string'&&/^[A-Za-z0-9-]{16,64}$/.test(key)
+export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
+ const {op='state',r=0,value,id}=b
+ const staff=role==='staff',board=role==='doctor'||role==='counter'
+ if(!Number.isInteger(r)||r<0||r>2)return err('Choose a room.',400)
+ const q=d.q,l=q.lines[r],device=role+r
+ const key=role+'-'+id
+ if(board){
+  const old=d.devices[device]
+  if(!old||now-old.seen>5000||!!b.backup!==old.backup){
+   d.devices[device]={seen:now,backup:!!b.backup};mark()
+  }
+ }
+ if(op==='login'&&!staff)return err('Check the staff code.',403)
+ if(op==='book'||op==='issue'){
+  if(op==='issue'&&!staff&&role!=='counter')return err('Counter access required.',403)
+  if(!validKey(id))return err('Invalid booking reference.',400)
+  if(b.round!==q.round)return err('The demo restarted. Please try again.')
+  const pending=d.pending.find(p=>p.key===key)
+  if(!d.tickets[key]&&!pending){
+   if(op==='issue'){
+    if(b.epoch!==q.epoch||(staff?'desk':'hardware')!==q.mode)return err('This controller is inactive.')
+    if(role==='counter'&&b.backup!==false)return err('Printer disabled on backup power.')
+   }
+   if(q.lines.flatMap(all).includes('ABC'[r]+'999'))return err('Room full. Contact staff.')
+   if(op==='book'){
+    d.burst=d.burst.filter(t=>now-t<10000)
+    if(d.burst.length>=20)return err('Busy. Try again in a few seconds.',429)
+    d.burst.push(now)
+    // A walk-in commits immediately. An online request stays provisional for 1 s.
+    d.pending.push({key,room:r,due:now+1000})
+   }else issue(d,r,key,'walk-in')
+   mark()
+  }
+  if(d.tickets[key]==='full')return err('Room full. Contact staff.')
+  if(!d.tickets[key])return reply({pending:true})
+ }else if(op==='rate'){
+  if(!Number.isInteger(value)||value<1||value>5||b.round!==q.round||!l.done.includes(id))return err('Complete the visit first.')
+  if(q.ratings[id]!==value){d.q=update({...q,sel:id},op,r,value);mark()}
+ }else if(op!=='state'&&op!=='login'){
+  if(!actions.includes(op)||!(staff||role==='doctor'&&doctor.includes(op)))return err('Staff access required.',403)
+  if(!validKey(id))return err('Invalid command reference.',400)
+  if(!d.ops[key]){
+   if(b.epoch!==q.epoch)return err('Control changed. Refresh and retry.')
+   if(op==='mode'){
+    if(!['desk','hardware'].includes(value)||value===q.mode)return err('Check the control mode.')
+    if(value==='hardware'&&q.lines.some(x=>x.delay))return err('Resume all scheduled breaks before switching.')
+   }else{
+    if((staff?'desk':'hardware')!==q.mode)return err('This controller is inactive.')
+    if(op!=='halt'&&b.changes!==l.changes)return err('This room changed. Check the current token and try again.')
+    if(l.halted&&!['unhalt','reset'].includes(op))return err('Queue halted. Resume first.')
+    if(op==='move'&&r<2&&q.lines[1-r].halted)return err('Destination halted.')
+    if(['miss','repeat','next'].includes(op)&&(!l.list.length||l.delay))return err('No active consultation.')
+    if(op==='unhalt'&&!l.halted)return err('Already running.')
+    if(op==='halt'&&l.halted)return err('Already halted.')
+    if(['priority','move'].includes(op)&&(l.list.indexOf(value)<=0||op==='move'&&r>1))return err('Check the selected token.')
+    if(['return','recall'].includes(op)&&!l.missed.includes(value))return err('This token is not on the missed list.')
+    if(['pause','duration','next'].includes(op)&&value!=null&&(!Number.isInteger(value)||value<0||value>30))return err('Check the minutes.',400)
+    if(op==='reset'){
+     if(q.lines.some(x=>x.halted))return err('Clear emergency halts before resetting.')
+     Object.assign(d,fresh(),{q,devices:d.devices})
+    }
+   }
+   d.q=update(q,op,r,value)
+   d.ops[key]=now
+   const keys=Object.keys(d.ops)
+   if(keys.length>200)delete d.ops[keys[0]]
+   mark()
+  }
+ }
+ const state=d.q
+ const ticket=op==='issue'||op==='book'?d.tickets[key]:undefined
+ if(board){
+  const line=state.lines[r]
+  return reply({mode:state.mode,epoch:state.epoch,round:state.round,changes:line.changes,halted:line.halted,
+   current:line.list[0]||'',next:line.list[1]||'',missed:line.missed[0]||'',call:line.call,delay:line.delay,ticket})
+ }
+ // Patients need order and timing, never visits, feedback, control logs or keys.
+ const queue=staff?state:{...state,sel:'A016',source:{},visits:[],ratings:{},waited:{},predictions:{},
+   lines:state.lines.map(({history,skips,returns:back,...line})=>({...line,history:[Math.round(history.reduce((a,b)=>a+b,0)/history.length)],skips:0,returns:0}))}
+ const devices=staff?Object.fromEntries(Object.entries(d.devices).map(([name,v])=>[name,{online:now-v.seen<16000,backup:v.backup}])):undefined
+ return reply({queue,ticket,staff,devices})
+}
+export async function handle(req:Request,env:any,clock=Date.now){
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type'}})
+ if(!['GET','POST'].includes(req.method))return err('Method unavailable.',405)
+ const from=req.headers.get('Origin')
+ if(from&&from!==origin&&from!==new URL(req.url).origin)return err('Unsupported origin.',403)
+ if(Number(req.headers.get('Content-Length'))>2048)return err('Request too large.',413)
+ const b=req.method==='GET'?{}:await req.json().catch(()=>null) as any
+ if(!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>2048)return err('Bad request.',400)
+ const role=await identify(b.key,env)
+ if(!role)return err('Access code rejected.',403)
+ const db=env.DB
+ for(let attempt=0;attempt<12;attempt++){
+  const row=await db.prepare('SELECT revision,doc FROM queues WHERE id=1').first()
+  const d:Doc=row?JSON.parse(row.doc):fresh()
+  const now=clock()
+  let dirty=mature(d,now)
+  const result=apply(d,b,role,now,()=>{dirty=true})
+  if(!dirty)return result
+  // Only a writer still looking at the same database revision may commit.
+  const stmt=row?db.prepare('UPDATE queues SET doc=?,revision=revision+1 WHERE id=1 AND revision=?').bind(JSON.stringify(d),row.revision):
+    db.prepare('INSERT OR IGNORE INTO queues(id,revision,doc) VALUES (1,1,?)').bind(JSON.stringify(d))
+  if((await stmt.run()).meta.changes===1)return result
+ }
+ return err('Busy. Please retry.',503)
+}
