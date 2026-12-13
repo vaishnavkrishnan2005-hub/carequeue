@@ -7,10 +7,10 @@ export function oledLines(s:any,id:string){
  if(e.status==='halted')return [id+'    ROOM 0'+(4+r),'CALLS HALTED','Wait for update','See counter']
  return [id+'    ROOM 0'+(4+r),l.delay?'BREAK '+l.delay+' min':'NOW  '+(l.list[0]||'---'),e.status==='missed'?'MISSED TOKEN':e.status==='done'?'VISIT COMPLETE':e.status==='serving'?'YOUR TURN':e.ahead+' ahead',e.status==='missed'?'See counter':e.status==='serving'?'Go to room 0'+(4+r):'WAIT  '+e.wait+' min']
 }
-export function SerialPanel({s}:any){
+export function SerialPanel({s,stale}:any){
  const [state,status]=useState(''),[connected,on]=useState(false)
  const current=useRef(s),reader=useRef<any>(null),alive=useRef(true)
- current.current=s
+ current.current=stale?null:s
  useEffect(()=>()=>{alive.current=false;reader.current?.cancel().catch(()=>{})},[])
  async function start(){
   const api=(navigator as any).serial
@@ -31,7 +31,7 @@ export function SerialPanel({s}:any){
     for(const msg of lines){
      const id=msg.trim().match(/^CQ:([ABC][0-9]{3})$/)?.[1]
      if(!id)continue
-     const rows=oledLines(current.current,id)
+     const rows=current.current?oledLines(current.current,id):[id,'NO LIVE UPDATE','Check at counter','Please wait']
      await writer.write(new TextEncoder().encode('CQ:'+rows.join('|')+'\n'))
      status('Connected · '+id+' · '+rows[3])
     }

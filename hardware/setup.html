@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; connect-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CareQueue · Board setup</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui;background:#f1f6f7;color:#173148;max-width:620px;margin:5vh auto;padding:18px}
+header{color:#00786b;font-weight:bold}main{padding:24px;border-radius:20px;background:white;border:1px solid #dfe8ed}
+h1{line-height:1.1;margin:8px 0}p{margin:12px 0 18px}label{display:block;font-weight:600;margin:14px 0}
+input,button{display:block;font:inherit;border-radius:10px;border:1px solid #b9cdd0;padding:10px;width:100%}
+button{background:#007d70;color:white;cursor:pointer;font-weight:600;margin-top:8px}
+#files{display:grid;gap:6px}#files button{background:#ecf8f6;color:#00685d;text-align:left}
+small{color:#546779}#warn{color:#8d3606;font-weight:600}code{font-size:1rem}
+</style>
+<header>CareQueue &nbsp; / &nbsp; Offline setup</header><h1>Pair your boards</h1>
+<p>Open the downloaded copy of this file on your own computer. Generate one matching set for the ESP32 and the doctor units. No internet connection is needed.</p>
+<main>
+<div id="warn" role="status"></div>
+<fieldset style="border:0;padding:0;margin:0" id="form" disabled>
+<label>Hospital Wi-Fi name (2.4 GHz)<input id="ssid" autocomplete="off" maxlength="32"></label>
+<label>Wi-Fi password<input type="password" id="pass" autocomplete="new-password" maxlength="63"></label>
+<label>ESP32 display and counter key<input type="password" id="secret" autocomplete="off"></label>
+<small>Use the ESP32 key from your private sheet. Keep the staff sign-in code separate.</small>
+<button type="button" id="create">Create board files</button></fieldset>
+<div id="files"></div>
+<p id="info" role="status"></p>
+</main>
+<p>Download all four files together. Keep them in a private folder outside the project. Each time you upload a board, copy its file into the sketch folder and rename that copy to <code>Config.h</code>. Replace the previous copy.</p>
+<small>These files include private settings. Do not share, commit or project them. A new set generates different pairing keys. Flash every board again if you replace the set.</small>
+<script>
+"use strict";
+const by=id=>document.getElementById(id)
+const local=location.protocol==='file:'
+if(local)by('form').disabled=false
+else by('warn').textContent='Download the project ZIP, extract it, then open hardware/setup.html locally. This online copy is disabled.'
+const fresh=()=>Array.from(crypto.getRandomValues(new Uint8Array(18)),n=>n.toString(16).padStart(2,'0')).join('')
+const literal=s=>JSON.stringify(s).replaceAll('?','\\?')
+function makeFiles(ssid,password,secret){
+ const net='CareQueue-'+fresh().slice(0,6),pass=fresh().slice(0,24)
+ const keys=[fresh(),fresh(),fresh()]
+ const start='#pragma once\n// Private configuration. Never commit.\n#define CQ_AP_NAME '+literal(net)+'\n#define CQ_AP_PASS '+literal(pass)+'\n'
+ const master=start+'#ifndef ESP32\n#error Select ESP32 for this file\n#endif\n#define CQ_SSID '+literal(ssid)+'\n#define CQ_PASS '+literal(password)+'\n#define CQ_DEVICE_KEY '+literal(secret)+'\n#define CQ_ROOM_KEYS {'+keys.map(literal).join(',')+'}\n#define CQ_PRINTER_BAUD 9600\n#define CQ_VOICE_MASK 7\n#define CQ_FLIP_MATRIX false\n#define CQ_ROTATE_MATRIX 0\n'
+ return [['ESP32-Master.h',master],...keys.map((k,i)=>['Doctor-0'+(i+4)+'.h',start+'#ifndef ESP8266\n#error Select ESP8266 for this file\n#endif\n#define CQ_ROOM '+i+'\n#define CQ_ROOM_KEY '+literal(k)+'\n'])]
+}
+by('create').onclick=()=>{
+ if(!local)return
+ const ssid=by('ssid').value,pass=by('pass').value,key=by('secret').value.trim()
+ const size=s=>new TextEncoder().encode(s).length
+ if(!ssid||size(ssid)>32||size(pass)<8||size(pass)>63||!/^[A-Za-z0-9_-]{24}$/.test(key)){
+  by('warn').textContent='Check the Wi-Fi name, 8–63 byte password and 24-character ESP32 key.';return
+ }
+ const group=makeFiles(ssid,pass,key)
+ by('warn').textContent=''
+ by('form').hidden=true;by('form').disabled=true
+ for(const id of ['ssid','pass','secret'])by(id).value=''
+ by('info').textContent='Save all four files before closing this page. To connect a phone to the hub later, read CQ_AP_NAME and CQ_AP_PASS in your private ESP32 file.'
+ for(const [name,contents] of group){
+  const button=document.createElement('button')
+  button.textContent='Download '+name
+  button.onclick=()=>{
+    const a=document.createElement('a')
+    a.download=name;a.href=URL.createObjectURL(new Blob([contents],{type:'text/plain'}))
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+  }
+  by('files').append(button)
+ }
+}
+</script></html>

@@ -10,7 +10,7 @@ const byte pins[]={12,13,0,16,14};
 Ticker keys;
 volatile uint8_t pending=0;
 volatile bool accepting=false;
-// Sample even while the main loop does a TLS request. Never queue multiple
+// Sample even during a local request. Never queue multiple
 // advances behind a pending action. Emergency halt has priority.
 void sampleKeys(){
   static uint8_t count[5]={};
@@ -25,17 +25,17 @@ void sampleKeys(){
 }
 void redraw(){
   oled.clearDisplay();oled.setCursor(0,0);oled.setTextSize(1);oled.setTextColor(SSD1306_WHITE);
-  oled.printf("ROOM 0%d   %s\n",4+CQ_ROOM,synced?(state.hardware?"HARDWARE":"DESK LOCK"):"OFFLINE");
+  oled.printf("ROOM 0%d   %s\n",4+CQ_ROOM,synced?(state.hardware?(state.cloud?"HARDWARE":"LOCAL"):"LOCKED"):"OFFLINE");
   if(!synced){
     oled.setCursor(0,23);
-    oled.println(lastStatus==403?"Check device key":lastStatus==409?"Check desk / retry":"Waiting for sync");
+    oled.println(lastStatus==403?"Check room key":lastStatus==409?"Check desk / retry":"Waiting for sync");
     oled.println("Buttons locked");oled.display();return;
   }
   oled.setCursor(0,13);oled.setTextSize(2);
   oled.println(state.halted?"HALTED":state.delayMin?"BREAK":String("Now  ")+(state.current.length()?state.current:"----"));
   oled.setCursor(0,32);oled.println(String("Next ")+(state.next.length()?state.next:"----"));
   oled.setCursor(0,54);oled.setTextSize(1);
-  if(!state.hardware)oled.print("Desk controls active");
+  if(!state.hardware)oled.print("Controls locked");
   else if(state.halted)oled.print("Hold HALT to resume");
   else oled.print(String("Missed: ")+(state.missed.length()?state.missed:"none"));
   oled.display();
@@ -46,6 +46,8 @@ void setupUnit(){
     Serial.println("Check OLED");while(true)delay(1000);
   }
   for(byte pin:pins)pinMode(pin,pin==16?INPUT:INPUT_PULLUP);
+  if(strlen(CQ_ROOM_KEY)<16){Serial.println("Missing room key");while(true)delay(1000);}
+  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(CQ_AP_NAME,CQ_AP_PASS);
   redraw();keys.attach_ms(10,sampleKeys);
 }
 void runUnit(){
@@ -61,7 +63,7 @@ void runUnit(){
       if(key!=4||state.missed.length())op=names[key-1];
     }
   }
-  if(!strcmp(op,"state")&&millis()-lastRefresh<1100)return;
+  if(!strcmp(op,"state")&&millis()-lastRefresh<650)return;
   // During a poll only accept keys if the observed room hasn't changed.
   int old=state.changes,epoch=state.epoch;
   if(strcmp(op,"state"))accepting=false;

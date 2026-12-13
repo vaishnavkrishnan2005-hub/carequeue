@@ -66,7 +66,7 @@ function Reader({receive,cancel}:any){
  },[])
  return <div className="scan"><video ref={vid} muted playsInline/><p>{error||'Point the camera at a CareQueue token.'}</p><button onClick={cancel}>Close camera</button></div>
 }
-function Kiosk({s,g}:any){
+function Kiosk({s,g,stale}:any){
  const [digits,setDigits]=useState(''),[prefix,setPrefix]=useState('A'),[result,setResult]=useState(()=>sessionStorage.getItem('cq-last')||''),[scan,setScan]=useState(false)
  useEffect(()=>{sessionStorage.setItem('cq-last',result)},[result])
  const r=where(s,result),l=s.lines[r],e=l&&estimate(l,result),info=l&&summary(l,result,r,g)
@@ -83,7 +83,7 @@ function Kiosk({s,g}:any){
  useEffect(()=>{const handle=(ev:KeyboardEvent)=>{if(scan||document.querySelector('dialog[open]')||ev.target instanceof HTMLSelectElement)return
  if(/^\d$/.test(ev.key)||ev.key==='Backspace'||ev.key==='Enter'){ev.preventDefault();press(ev.key==='Enter'?'OK':ev.key==='Backspace'?'del':ev.key)}}
  window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle)})
- const lines=result?oledLines(s,result):['ENTER TOKEN',prefix+digits.padEnd(3,'_'),'','Press OK to check']
+ const lines=result&&stale?[result==='invalid'?'':result,'NO LIVE UPDATE','Check at counter','Please wait']:result?oledLines(s,result):['ENTER TOKEN',prefix+digits.padEnd(3,'_'),'','Press OK to check']
  return <div className="kiosk-grid">
  <section className="device">
  <div className="device-head"><span>CareQueue</span><small>128 × 64 OLED</small></div>
@@ -93,11 +93,11 @@ function Kiosk({s,g}:any){
  <div className="pad">{['1','2','3','4','5','6','7','8','9','del','0','OK'].map(k=><button key={k} aria-label={k==='del'?'Backspace':k} onClick={()=>press(k)}>{k==='del'?<Delete/>:k}</button>)}</div>
  </section>
  <section className="card panel guide"><h2>{l?result+' · Room '+rooms[r]:['Check a token','ടോക്കൺ പരിശോധിക്കുക','टोकन जाँचें'][g]}</h2>
- {l?<><h3 className="result">{info.title} {['waiting','paused'].includes(e.status)&&e.wait+' '+unit[g]}</h3><p>{info.msg}</p><button className="primary" onClick={()=>speak(info.voice,g,info.ml)}><Volume2/> {['Read aloud','കേൾക്കുക','सुनें'][g]}</button></>:<p>{['Choose a letter, enter the number and press OK. Try','അക്ഷരവും നമ്പറും നൽകി OK അമർത്തുക. ഉദാഹരണം','अक्षर चुनें, संख्या डालें और OK दबाएँ। उदाहरण'][g]} <b>{s.sel}</b>.</p>}
+ {l?<><h3 className="result">{info.title} {['waiting','paused'].includes(e.status)&&e.wait+' '+unit[g]}</h3><p>{info.msg}</p><button className="primary" disabled={stale} onClick={()=>speak(info.voice,g,info.ml)}><Volume2/> {['Read aloud','കേൾക്കുക','सुनें'][g]}</button></>:<p>{['Choose a letter, enter the number and press OK. Try','അക്ഷരവും നമ്പറും നൽകി OK അമർത്തുക. ഉദാഹരണം','अक्षर चुनें, संख्या डालें और OK दबाएँ। उदाहरण'][g]} <b>{s.sel}</b>.</p>}
  <div className="row"><button className="soft" onClick={()=>{setResult('');setDigits('');setScan(false)}}>Clear</button><button className="soft" onClick={()=>setScan(!scan)}><QrCode/>Scan QR</button></div>
  {scan&&<Reader receive={lookup} cancel={()=>setScan(false)}/>}
  <hr/><h3>Optional lookup station</h3><p>Enter a printed walk-in token or a number booked online. A shared keypad lets people check their wait without a phone.</p>
- <p>This screen simulates the keypad and OLED. Connect the optional USB lookup unit below. The doctor, display and printer use Wi-Fi separately.</p><SerialPanel s={s}/></section></div>
+ <p>This screen simulates the keypad and OLED. Connect the optional USB lookup unit below. The doctor units connect to the main ESP32 over local Wi-Fi.</p><SerialPanel s={s} stale={stale}/></section></div>
 }
 function Progress({l,id}:any){
  const e=estimate(l,id),m=avg(l)
@@ -112,13 +112,13 @@ function Progress({l,id}:any){
  <p>{l.automatic?'The mean of the last five consultation lengths is rounded to the nearest minute.':'Staff set the average consultation time.'} The simulation clock advances with staff actions. Actual visits can take longer.</p></>}
  </details></section>
 }
-function Board({s,g}:any){
+function Board({s,g,stale}:any){
  return <div className="board">{s.lines.map((l:Line,i:number)=><section className="card panel" key={i}>
  <h2>{clinics[i]} · Room {rooms[i]}</h2>
  <div className="row"><div><small>{l.halted?'Halted':l.delay?'Break':labels[g][0]}</small><strong key={l.list[0]}>{l.delay?l.delay+' min':l.list[0]||'—'}</strong></div><div><small>Next</small><strong>{l.list[1]||'—'}</strong></div></div>
  <p>{Math.max(0,l.list.length-1)} waiting · {l.halted?'Calls paused':estimate({...l,list:[...l.list,'new']},'new').wait+' min for a new arrival'}</p>
  <span className={'load '+(l.list.length>5?'high':l.list.length>3?'mid':'')}>{l.list.length>5?'Busy':l.list.length>3?'Moderate':'Quiet'}</span>
- <button className="soft" disabled={!l.list.length||l.halted||!!l.delay} onClick={()=>speak(l.list[0].split('').join(' ')+'. '+summary(l,l.list[0],i,g).msg,g,sequence(l,l.list[0],i))}><Volume2/>{g===1?"അറിയിക്കുക":"Announce"}</button></section>)}</div>
+ <button className="soft" disabled={stale||!l.list.length||l.halted||!!l.delay} onClick={()=>speak(l.list[0].split('').join(' ')+'. '+summary(l,l.list[0],i,g).msg,g,sequence(l,l.list[0],i))}><Volume2/>{g===1?"അറിയിക്കുക":"Announce"}</button></section>)}</div>
 }
 function Insights({s}:any){
  const vs=s.visits,n=vs.length
@@ -131,14 +131,40 @@ function Insights({s}:any){
  <div className="card panel"><h2>Current room demand</h2>{s.lines.map((l:Line,i:number)=><div className="bar" key={i}>Room {rooms[i]}<progress max={Math.max(8,...s.lines.map((x:Line)=>x.list.length))} value={l.list.length}/>{l.list.length} active</div>)}</div></>
 }
 function App(){
- const {queue:s,change,staff,devices,logout,connection,notice,busy,loaded,clearNotice}=useQueue()
+ const {queue:s,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded,clearNotice}=useQueue()
  const [booking,B]=useState(0),[code,C]=useState(''),[slider,setSlider]=useState<number|null>(null)
  const hardware=s.mode==='hardware',offline=connection!=='online',locked=hardware||offline||busy
+ const [isolated,isolate]=useState(false)
+ const stale=offline||hardware&&!['live','handover'].includes(hub.link)
+ const bookingPaused=offline||!hub.booking||pendingBook
  const bookLabel=['Book token','ടോക്കൺ എടുക്കുക','टोकन बुक करें']
  const bookLine=s.lines[booking]
  const bookWait=estimate({...bookLine,list:[...bookLine.list,'new']},'new').wait
  const [resetKey,resetK]=useState(0)
  const [view,V]=useState(initialRoute),[g,G]=useState(()=>{try{return [1,2].find(n=>n===Number(localStorage.getItem("carequeue-lang")))||0}catch{return 0}}),[r,R]=useState(0),[delay,D]=useState(10),[duration,U]=useState(''),[sound,S]=useState(false),[slip,T]=useState(''),[note,N]=useState('')
+ const [restored,showRestored]=useState(false)
+ const wasPaused=useRef(false)
+ const paused=offline||!hub.booking
+ useEffect(()=>{
+  if(connection==='connecting')return
+  if(paused){
+   wasPaused.current=true
+   showRestored(false)
+   if(stale)silence()
+  }else if(wasPaused.current){
+   wasPaused.current=false
+   showRestored(true)
+   const timer=window.setTimeout(()=>showRestored(false),7000)
+   return ()=>window.clearTimeout(timer)
+  }
+ },[paused,connection,stale])
+ const patientNotice=[
+  'Online booking is paused. The queue may have changed. Check with the hospital counter.',
+  'ഓൺലൈൻ ബുക്കിങ് താൽക്കാലികമായി നിർത്തി. ക്യൂവിൽ മാറ്റമുണ്ടാകാം. കൗണ്ടറിൽ അന്വേഷിക്കുക.',
+  'ऑनलाइन बुकिंग रुकी है। कतार में बदलाव हो सकता है। कृपया काउंटर पर पूछें।'
+ ][g]
+ const pendingNotice=['Waiting for your token. We’ll check again automatically.','ടോക്കൺ സ്ഥിരീകരണത്തിനായി കാത്തിരിക്കുന്നു.','आपके टोकन की पुष्टि का इंतज़ार है।'][g]
+ const hubLabel=offline?'Cloud unreachable':hub.link==='offline'?'ESP32 unreachable':hub.link==='waiting'?'Waiting for ESP32':hub.link==='syncing'?'Syncing local queue':hub.handover?'Returning control':'Cloud connected'
  const dialog=useRef<HTMLDialogElement>(null)
  const id=s.sel,room=where(s,id),a=s.lines[room],l=s.lines[r],e=estimate(a,id),info=summary(a,id,room,g)
  const current=l.list[0],live=!!current&&!l.delay&&!l.halted,m=slider??avg(l)
@@ -151,17 +177,17 @@ function App(){
  useEffect(()=>{if(!staff&&restricted)dialog.current?.close()},[staff,view])
  async function issue(online:boolean){
   const token=await change(online?'book':'issue',online?booking:r)
-  if(typeof token==='string')show(token)
+  if(token==='pending')dialog.current?.close();else if(typeof token==='string')show(token)
  }
  const action=(type:string,val?:any)=>change(type,r,val)
- const show=(x:string)=>{if(x==='book'){B(room);clearNotice()}if(x!=='reset')sessionStorage.removeItem('cq-last');T(x);dialog.current?.showModal()}
+ const show=(x:string)=>{isolate(false);if(x==='switch'||x==='recover')clearNotice();if(x==='book'){B(room);clearNotice()}if(x!=='reset')sessionStorage.removeItem('cq-last');T(x);dialog.current?.showModal()}
  const go=(n:number)=>{clearNotice();location.hash=routes[n];V(n);N('');window.scrollTo(0,0)}
  useEffect(()=>{const h=()=>V(initialRoute());window.addEventListener('hashchange',h);window.speechSynthesis?.getVoices();return()=>window.removeEventListener('hashchange',h)},[])
  useEffect(()=>{silence()},[g,view])
  const prev=useRef(s)
  useEffect(()=>{
  const old=prev.current;prev.current=s
- if(!sound||old.version===s.version||old.round!==s.round)return
+ if(stale||!sound||old.version===s.version||old.round!==s.round)return
  if(view===3&&s.lines.some((line,i)=>line.halted&&!old.lines[i].halted))silence()
  if(view===3)s.lines.forEach((q,i)=>{if(q.list[0]&&!q.delay&&!q.halted&&(q.call!==old.lines[i].call||q.list[0]!==old.lines[i].list[0]||old.lines[i].delay))speak(q.list[0].split('').join(' ')+'. '+summary(q,q.list[0],i,g).msg,g,sequence(q,q.list[0],i))})
  if(view===0&&id===old.sel&&(e.ahead<=3||e.status==='missed'||e.status==='halted'||old.lines[where(old,id)]?.halted)){
@@ -170,7 +196,7 @@ function App(){
  }
  },[s.version])
  const select=<select aria-label="Tracked token" value={id} onChange={ev=>action('select',ev.target.value)}>{s.lines.flatMap(all).sort().map(x=><option key={x}>{x}</option>)}</select>
- const alerts=<button className="soft" aria-pressed={sound} onClick={()=>{S(!sound);if(!sound)speak(view===0?info.voice:['Announcements on','അറിയിപ്പുകൾ ഓൺ','घोषणा चालू'][g],g,view===0?info.ml:['enabled']);else silence()}}><Volume2/>{sound?'Sound on':'Sound off'}</button>
+ const alerts=<button className="soft" disabled={stale&&!sound} aria-pressed={sound} onClick={()=>{S(!sound);if(!sound)speak(view===0?info.voice:['Announcements on','അറിയിപ്പുകൾ ഓൺ','घोषणा चालू'][g],g,view===0?info.ml:['enabled']);else silence()}}><Volume2/>{sound?'Sound on':'Sound off'}</button>
  const waiting=e.status==='waiting',missing=e.status==='missed'
  return <>
  <header className="topbar"><div className="wrap header-inner">
@@ -179,11 +205,14 @@ function App(){
  {staff?<button className="reset" onClick={()=>{logout();go(0)}}><LogOut/>Sign out</button>:<button className="reset" onClick={()=>go(1)}><LockKeyhole/>Staff sign in</button>}</div></header>
  <main className="wrap"><div className="intro"><h1>{restricted&&!staff?'Staff sign in':['Queue overview','Staff desk','Token kiosk','Waiting room','Queue insights'][view]}</h1>
  <div className="row">
- {loaded&&view===0&&<><button className="primary" disabled={offline} onClick={()=>show('book')}><Plus/>{bookLabel[g]}</button>{select}<button className="soft" onClick={()=>show(id)}><QrCode/>Token</button></>}
+ {loaded&&view===0&&<><button className="primary" disabled={bookingPaused} onClick={()=>show('book')}><Plus/>{bookLabel[g]}</button>{select}<button className="soft" onClick={()=>show(id)}><QrCode/>Token</button></>}
  {view===1&&staff&&<><select aria-label="Staff room" value={r} onChange={ev=>{R(+ev.target.value);setSlider(null);U('');N('')}}>{rooms.map((x,i)=><option value={i} key={x}>{clinics[i]} · {x}</option>)}</select><button className="primary" disabled={locked||s.lines.flatMap(all).includes('ABC'[r]+'999')} onClick={()=>issue(false)}><Plus/>Issue token</button><button className="soft" disabled={locked} onClick={()=>show('reset')}><RotateCcw/>Reset demo</button></>}
  {[0,2,3].includes(view)&&<select aria-label="Language" value={g} onChange={ev=>{G(+ev.target.value);try{localStorage.setItem("carequeue-lang",ev.target.value)}catch{}}}>{langNames.map((x,i)=><option key={x} value={i}>{x}</option>)}</select>}
  {loaded&&[0,3].includes(view)&&alerts}</div></div>
- {offline&&<aside className="notice" role="status">{connection==='connecting'?'Connecting to the shared queue…':'Reconnecting. Values may be out of date. Booking and queue controls are paused.'}</aside>}
+ {restored&&!paused&&!pendingBook&&<aside className="notice restored" role="status">{restricted?'Queue synced. Online booking is open.':['Live updates and online booking are back.','ക്യൂ വിവരങ്ങൾ പുതുക്കി. ഓൺലൈൻ ബുക്കിങ് വീണ്ടും ലഭ്യമാണ്.','लाइव अपडेट और ऑनलाइन बुकिंग फिर से शुरू हो गए हैं।'][g]}</aside>}
+ {offline&&<aside className="notice" role="status">{connection==='connecting'?'Connecting to the shared queue…':restricted?'Cloud unreachable. Desk actions are locked. If hardware was active, check the ESP32’s local monitor.':patientNotice}</aside>}
+ {!offline&&!restricted&&(!hub.booking||pendingBook)&&<aside className="notice" role="status" lang={langs[g]}>{pendingBook?pendingNotice:patientNotice}</aside>}
+ {staff&&restricted&&!offline&&hardware&&hub.link!=='live'&&<aside className="notice" role="status">{hub.link==='offline'?'The hospital controller has stopped reporting. It may still be serving patients locally. Check its monitor before taking over.':hub.link==='waiting'?'Waiting for the configured ESP32 to join. You can return to the desk if it is not connected.':hub.handover?'Finishing local updates. Desk controls unlock when the ESP32 confirms it has stopped.':'Receiving saved changes from the ESP32. Online booking will resume after sync.'}</aside>}
  {notice&&<aside className="notice" role="alert">{notice}<button aria-label="Dismiss" onClick={clearNotice}><X/></button></aside>}
  <div className="dashboard">
  {restricted&&!staff&&<form className="panel card signin" onSubmit={async ev=>{ev.preventDefault();if(code.trim()&&await change('login',0,code.trim()))C('')}}>
@@ -196,15 +225,18 @@ function App(){
  {waiting?<div className="big-time">{e.wait}<span>{unit[g]}</span></div>:<div className="callout">{info.title}</div>}
  <p>{info.msg}</p></div></section>
  <div className="metrics">{[a.halted?'Halted':a.delay?'Break':a.list[0]||'—',id,missing?'—':e.ahead].map((value,i)=><Card key={i} label={labels[g][i]} value={value} i={i}/>)}</div>
- <div className="row place"><Hospital/>{clinics[room]} · Room {rooms[room]}<button className="soft" disabled={offline} onClick={()=>speak(info.voice,g,info.ml)}><Volume2/>{['Read aloud','കേൾക്കുക','सुनें'][g]}</button></div>
+ <div className="row place"><Hospital/>{clinics[room]} · Room {rooms[room]}<button className="soft" disabled={stale} onClick={()=>speak(info.voice,g,info.ml)}><Volume2/>{['Read aloud','കേൾക്കുക','सुनें'][g]}</button></div>
  {e.status==='done'&&<section className="card panel"><h2>How was your visit?</h2><div className="row">{[1,2,3,4,5].map(n=><button className="soft" key={n} aria-pressed={s.ratings[id]===n} onClick={()=>change('rate',room,n)}>{n} ★</button>)}</div>{s.ratings[id]&&<p>Thank you. Your rating is included in Insights.</p>}</section>}
  <Progress l={a} id={id}/></>}
  {view===1&&staff&&<>
  <section className="card panel control-switch"><div className="spread"><h2>{hardware?'Hardware in control':'Staff desk in control'}</h2>
- <button className="soft" disabled={busy||offline} onClick={()=>show('switch')}>{hardware?'Take over at desk':'Switch to hardware'}</button></div>
- <p>{hardware?'All rooms are read-only here. Take over if a board loses power.':'The desk controls all rooms. Hardware buttons are locked.'} Online booking stays open in both modes.</p>
+ <button className="soft" disabled={busy||offline||hub.handover} onClick={()=>show('switch')}>{hub.handover?'Takeover requested':hardware?'Take over at desk':'Switch to hardware'}</button></div>
+ <p>{hardware?'One ESP32 controls all three rooms. This desk mirrors the last synced queue.':'The desk controls all rooms. Hardware buttons are locked.'} {offline||!hub.booking?'Online booking paused.':'Online booking open.'}</p>
+ <div className="device-status" role="status"><span className={!stale?'on':'warn'}>{hubLabel}</span>
+ {hardware&&hub.link==='offline'&&<span className="warn">Local operation unconfirmed</span>}</div>
+ {hardware&&!offline&&hub.link==='offline'&&<details className="recovery"><summary>ESP32 has failed?</summary><p>If only the internet failed, leave hardware running and wait for the connection to return. For a failed controller, disconnect its main and backup power first.</p><button className="soft emergency" onClick={()=>show('recover')}>Recover at desk</button></details>}
  <div className="device-status">
- {['doctor','counter'].map((name,i)=>{const d=devices[name+r];return <span key={i} className={d?.online?'on':''}>{i?'Display & printer':'Doctor'} · {d?.online?(i&&d.backup?'Backup power · print off':'Connected'):'No signal'}</span>})}
+ {['doctor','counter'].map((name,i)=>{const d=offline||hub.link==='offline'?null:devices[name+r];return <span key={i} className={d?.online?'on':''}>{i?'ESP32 hub':'Doctor'} · {d?.online?(i&&d.backup?'Backup power · print off':'Connected'):'No signal'}</span>})}
  <span>Room {rooms[r]}</span></div></section>
  <fieldset disabled={locked} className="desk">
   <div className="staff-controls"><section className="call-panel">
@@ -231,20 +263,25 @@ function App(){
  <section className="card panel"><h2>Service order · Room {rooms[r]}</h2><p>Priority moves a token to the next position. Transfers between General Medicine rooms keep the same number. Confirm the patient’s choice first.</p>
  {l.list.map((x,i)=><div className="spread line" key={x}><button onClick={()=>show(x)}><Ticket/>{x}{s.source[x]&&<small className="source">{s.source[x]}</small>}</button><span>{l.halted?'Halted':!i&&!l.delay?'Serving':estimate(l,x).wait+' min'}</span>
  {i>0&&<div className="row"><button className="soft" disabled={l.halted||i===1} onClick={()=>action('priority',x)}>Priority</button>{r<2&&<button className="soft" disabled={l.halted||s.lines[1-r].halted} onClick={async()=>{if(await action('move',x))N(x+' transferred to Room '+rooms[1-r])}}>Move to {rooms[1-r]} · {estimate({...s.lines[1-r],list:[...s.lines[1-r].list,x]},x).wait} min</button>}</div>}</div>)}</section></fieldset></>}
- {loaded&&view===2&&<Kiosk key={resetKey} s={s} g={g}/>}
- {loaded&&view===3&&<Board s={s} g={g}/>}
- {view===4&&staff&&<><Insights s={s}/><Board s={s} g={g}/></>}
+ {loaded&&view===2&&<Kiosk key={resetKey} s={s} g={g} stale={stale}/>}
+ {loaded&&view===3&&<Board s={s} g={g} stale={stale}/>}
+ {view===4&&staff&&<><Insights s={s}/><Board s={s} g={g} stale={stale}/></>}
  </div></main>
- <button id="playing-ml" hidden onClick={silence}><Volume2/> മലയാളം · Stop ⏹</button><footer className="wrap"><span><FlaskConical/>Simulated patients · {offline?'Sync paused':'Live queue'}</span><i/>Smart Hospital Queue Management System</footer>
+ <button id="playing-ml" hidden onClick={silence}><Volume2/> മലയാളം · Stop ⏹</button><footer className="wrap"><span><FlaskConical/>Simulated patients · {stale?'Last known queue':'Live queue'}</span><i/>Smart Hospital Queue Management System</footer>
  <dialog ref={dialog} onCancel={ev=>{if(busy)ev.preventDefault()}} onClick={ev=>{if(!busy&&ev.target===dialog.current)dialog.current.close()}}><section className="dialog-content">
  {slip==='book'?<><h2>{['Book a token online','ഓൺലൈൻ ടോക്കൺ','ऑनलाइन टोकन'][g]}</h2>
  <p>{['Choose a room to join the current queue.','ക്യൂവിൽ ചേരാൻ മുറി തിരഞ്ഞെടുക്കുക.','कतार में शामिल होने के लिए कमरा चुनें।'][g]}</p>
  <select aria-label="Booking room" className="booking-room" value={booking} disabled={busy} onChange={ev=>B(+ev.target.value)}>{rooms.map((x,i)=><option key={x} value={i}>{clinics[i]} · {x}</option>)}</select>
  <h3>{bookLine.halted?'Queue halted':waitLabels[g]+' · '+bookWait+' '+unit[g]}</h3>
  <p>{['Walk-ins for this room get the first number if both requests arrive within one second.','ഒരു സെക്കൻഡിനുള്ളിൽ ഒരേ മുറിയിലേക്ക് രണ്ട് അപേക്ഷകൾ വന്നാൽ കൗണ്ടറിന് മുൻഗണന.','एक सेकंड के अंदर इसी कमरे की बुकिंग में काउंटर को प्राथमिकता मिलती है।'][g]}</p>
+ {bookingPaused&&<p role="status">{pendingBook?pendingNotice:patientNotice}</p>}
  {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button>
- <button className="primary" disabled={busy||offline} onClick={()=>issue(true)}>{busy?'Booking…':bookLabel[g]}</button></div></>:slip==='switch'&&staff?<><h2>{hardware?'Take over at the desk?':'Enable hardware controls?'}</h2>
- <p>{hardware?'All hardware buttons will lock. The queue and missed tokens stay in place.':'The website will show live updates. Only connected boards can run consultations and issue walk-ins. You can switch back here at any time.'}</p>
+ <button className="primary" disabled={busy||bookingPaused} onClick={()=>issue(true)}>{busy?'Booking…':bookLabel[g]}</button></div></>:slip==='recover'&&staff?<><h2>Recover without syncing?</h2>
+ <p>Use only after the ESP32 has been physically disconnected. Unsynced changes will be lost. Check printed slips manually. The next 128 numbers per room will be skipped to avoid duplicates.</p>
+ <label className="auto"><input type="checkbox" checked={isolated} onChange={ev=>isolate(ev.target.checked)}/> I disconnected main and backup power to the ESP32.</label>
+ {notice&&<p role="alert">{notice}</p>}
+ <div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="confirm" disabled={!isolated||busy||offline||hub.link!=='offline'} onClick={async()=>{if(await action('mode','recover'))dialog.current?.close()}}>Recover</button></div></>:slip==='switch'&&staff?<><h2>{hardware?'Take over at the desk?':'Enable hardware controls?'}</h2>
+ <p>{hardware?'If a hub has taken control, the desk waits for it to sync and lock. If the hub is offline, this request waits for reconnection.':'The ESP32 will manage all three rooms. Online booking pauses until it connects. Local buttons continue during an internet outage.'}</p>
  {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="primary" disabled={busy||offline} onClick={async()=>{if(await action('mode',hardware?'desk':'hardware')){U('');N('');dialog.current?.close()}}}>{hardware?'Take over':'Enable hardware'}</button></div></>:slip==='reset'&&staff?<><h2>Reset the demo?</h2><p>Restore all three rooms and clear simulated visits and feedback across all connected devices.</p>{notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="confirm" disabled={busy||locked} onClick={async()=>{if(!await action('reset'))return;sessionStorage.removeItem('cq-last');R(0);U('');D(10);N('');dialog.current?.close()}}>Reset demo</button></div></>:<><div className="slip"><h3>CareQueue · Demo token</h3><strong>{slip}</strong><p>{clinics[where(s,slip)]} · Room {rooms[where(s,slip)]}</p>{where(s,slip)>=0&&<Code id={slip}/>}<p>Type this number at the kiosk or scan the code.</p></div>
  <div className="row"><button className="soft" onClick={()=>window.print()}><Printer/>Print</button><button className="primary" onClick={()=>{dialog.current?.close();if(view!==0)go(2)}}>{view===0?'Track token':'Open kiosk'}</button><button onClick={()=>dialog.current?.close()} aria-label="Close"><X/></button></div></>}
  </section></dialog></>

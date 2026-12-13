@@ -2,3 +2,7 @@ node_modules/
 
 hardware/CareQueueUnits/Config.h
 .pio/
+**/ESP32-Master*.h
+**/Doctor-0*.h
+**/Config.h
+**/Config (*).h

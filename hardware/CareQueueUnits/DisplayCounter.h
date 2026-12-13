@@ -5,12 +5,7 @@ const byte DIN_PIN=23, CLOCK_PIN=18, CS_PIN=19, MP3_TX=17, MP3_BUSY=32;
 const byte TICKET_TX=25, WALK_IN=26, POWER_OK=27, READY_LED=33;
 HardwareSerial player(1),printer(2);
 bool onBackup(){return digitalRead(POWER_OK)!=LOW;}
-volatile bool pressed=false,enabled=false;
-volatile uint32_t lastPress=0;
-void IRAM_ATTR walkButton(){
-  uint32_t t=millis();
-  if(enabled&&t-lastPress>400){pressed=true;lastPress=t;}
-}
+const byte ticketButtons[]={WALK_IN,21,22};
 // Each 5 x 7 glyph occupies one 8 x 8 MAX7219 tile.
 const char chars[]="0123456789ABCHLPStroFO- ";
 const byte glyph[][5]={
@@ -54,16 +49,22 @@ void mp3Command(byte command,uint16_t param){
   frame[7]=checksum>>8;frame[8]=checksum;
   player.write(frame,sizeof(frame));
 }
-struct CallAudio{char token[5];};
+struct CallAudio{char token[5];int room,serial;};
+volatile int audioVersion[3]={};
+int speakingRoom=0;
+volatile int speakingVersion=0;
 QueueHandle_t calls;
-void enqueueAudio(const String &id){
-  CallAudio a={};
+void enqueueAudio(int room,const String &id){
+  int serial=++audioVersion[room];
+  if(!calls||!id.length())return;
+  CallAudio a={};a.room=room;a.serial=serial;
   id.toCharArray(a.token,sizeof(a.token));
-  xQueueOverwrite(calls,&a);
+  if(xQueueSend(calls,&a,0)!=pdTRUE)Serial.println("Voice queue busy. Repeat the call.");
 }
+bool superseded(){return speakingVersion!=audioVersion[speakingRoom];}
 bool waitForBusy(bool low,int ms){
   while(ms>0){
-    if(uxQueueMessagesWaiting(calls))return false;
+    if(superseded())return false;
     if((digitalRead(MP3_BUSY)==LOW)==low)return true;
     delay(10);ms-=10;
   }
@@ -74,38 +75,39 @@ void speakerTask(void*){
   for(;;){
     CallAudio a;
     if(xQueueReceive(calls,&a,portMAX_DELAY)!=pdTRUE)continue;
+    speakingRoom=a.room;speakingVersion=a.serial;
+    if(superseded())continue;
     mp3Command(0x16,0);delay(110);
     if(strlen(a.token)!=4)continue;
-    int clips[]={1,a.token[0]-'A'+2,a.token[1]-'0'+5,a.token[2]-'0'+5,a.token[3]-'0'+5,15+CQ_ROOM};
+    int clips[]={1,a.token[0]-'A'+2,a.token[1]-'0'+5,a.token[2]-'0'+5,a.token[3]-'0'+5,15+a.room};
     bool ok=true;
     for(int lang=0;ok&&lang<3;lang++){
       if(!(CQ_VOICE_MASK&(1<<lang)))continue;
       for(int clip:clips){
-        if(uxQueueMessagesWaiting(calls)){ok=false;break;}
+        if(superseded()){ok=false;break;}
         mp3Command(0x12,17*lang+clip);
         if(!waitForBusy(true,1600)||!waitForBusy(false,5500)){ok=false;break;}
         delay(110);
       }
     }
+    if(!ok)mp3Command(0x16,0);
   }
 }
-void printTicket(const String &id){
+void printTicket(int room,const String &id){
   if(id.length()!=4||onBackup())return;
   const byte init[]={27,64,27,97,1};
   const byte big[]={29,33,17},normal[]={29,33,0};
   printer.write(init,sizeof(init));
   printer.println("CareQueue - SRP DEMO");
-  printer.printf("Room 0%d\n\n",4+CQ_ROOM);
+  printer.printf("Room 0%d\n\n",4+room);
   printer.write(big,sizeof(big));printer.println(id);printer.write(normal,sizeof(normal));
   printer.println("\nWalk-in token\nCheck the waiting display\n\n\n");
   printer.flush();
 }
-int priorCall=-1,priorRound=-1;
-bool stopped=true;
-void setupUnit(){
+void setupDisplay(){
   pinMode(READY_LED,OUTPUT);digitalWrite(READY_LED,LOW);
-  pinMode(POWER_OK,INPUT_PULLUP);pinMode(WALK_IN,INPUT_PULLUP);pinMode(MP3_BUSY,INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(WALK_IN),walkButton,FALLING);
+  pinMode(POWER_OK,INPUT_PULLUP);pinMode(MP3_BUSY,INPUT_PULLUP);
+  for(byte pin:ticketButtons)pinMode(pin,INPUT_PULLUP);
   pinMode(CS_PIN,OUTPUT);pinMode(DIN_PIN,OUTPUT);pinMode(CLOCK_PIN,OUTPUT);
   digitalWrite(CS_PIN,HIGH);
   allTiles(15,0);allTiles(9,0);allTiles(11,7);allTiles(10,1);allTiles(12,1);
@@ -113,34 +115,6 @@ void setupUnit(){
   // Explicit unused RX pins leave both TX paths independent.
   player.begin(9600,SERIAL_8N1,16,MP3_TX);
   printer.begin(CQ_PRINTER_BAUD,SERIAL_8N1,34,TICKET_TX);
-  calls=xQueueCreate(1,sizeof(CallAudio));
+  calls=xQueueCreate(12,sizeof(CallAudio));
   if(calls)xTaskCreate(speakerTask,"voice",4096,nullptr,1,nullptr);
-}
-void runUnit(){
-  static bool backup=true;
-  const bool powerChanged=backup!=onBackup();
-  backup=onBackup();
-  if(backup){enabled=false;pressed=false;digitalWrite(READY_LED,LOW);}
-  bool issue=pressed&&enabled&&!backup&&synced&&state.hardware&&millis()-lastRefresh<5000;
-  if(!issue&&!powerChanged&&millis()-lastRefresh<1100)return;
-  if(issue){enabled=false;pressed=false;digitalWrite(READY_LED,LOW);}
-  int seenEpoch=state.epoch;
-  refreshQueue(issue?"issue":"state",backup);
-  if(!synced||!state.hardware||state.epoch!=seenEpoch)pressed=false;
-  if(synced&&issue&&state.ticket.length()){
-    Serial.printf("Confirmed walk-in %s\n",state.ticket.c_str());
-    if(!onBackup())printTicket(state.ticket);
-    else Serial.println("Power changed. Use staff desk to recover the confirmed number.");
-  }
-  const bool paused=!synced||state.halted||state.delayMin||!state.current.length();
-  String display=!synced?" OFF":state.halted?"StoP":state.delayMin?"PA-S":state.current.length()?state.current:"----";
-  showToken(display);
-  if(calls){
-    if(paused&&!stopped)enqueueAudio("");
-    else if(!paused&&(priorCall!=state.call||priorRound!=state.round||stopped))enqueueAudio(state.current);
-  }
-  stopped=paused;
-  if(synced){priorCall=state.call;priorRound=state.round;}
-  enabled=synced&&state.hardware&&!onBackup();
-  digitalWrite(READY_LED,enabled?HIGH:LOW);
 }

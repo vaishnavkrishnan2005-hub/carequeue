@@ -2,6 +2,8 @@
 
 [Patient and booking](https://vaishnavkrishnan2005-hub.github.io/carequeue/#patient) · [Staff sign-in](https://vaishnavkrishnan2005-hub.github.io/carequeue/#staff) · [Kiosk](https://vaishnavkrishnan2005-hub.github.io/carequeue/#kiosk) · [Waiting room](https://vaishnavkrishnan2005-hub.github.io/carequeue/#display) · [Hardware guide](hardware/README.md)
 
+**Building the prototype?** [Start with the file guide and upload order](hardware/BUILD.md) · [Wiring and outage test](hardware/README.md) · [Download project ZIP](https://github.com/vaishnavkrishnan2005-hub/carequeue/archive/refs/heads/main.zip)
+
 This SRP prototype uses simulated tokens only. All visitors share one demo queue across phones, laptops and compatible boards. Never enter names, contact information or medical data. The service is intended for demonstrations. Public booking is anonymous and simulated feedback can be entered for completed tokens.
 
 ## How to present it
@@ -11,14 +13,16 @@ This SRP prototype uses simulated tokens only. All visitors share one demo queue
 3. Tap **Book token**, select Room 04 and confirm. At the same time have someone select **Issue token** on the desk, or press the physical Walk-in button if hardware is in control. A walk-in and online booking arriving together get A019 and A020 respectively. The staff service order shows the source of new tokens. The patient can track the new number or print the QR slip.
 4. On the kiosk enter A, 0, 2, 0, OK to look up A020. With A012 still current the wait is 40 minutes. Try Malayalam and **Read aloud**. Change the average on the desk and watch the updated estimate on the phone.
 5. Mark A012 absent. A013 becomes current. **Repeat** announces A013 again. **Recall** puts A012 immediately after A013. **Rejoin queue** retains the original gentler placement behind up to two active tokens. A separate Display tab with sound enabled can play calls, or use the ESP32 speaker.
-6. If the boards are installed, select **Switch to hardware**. The desk becomes a live monitor. Advance with the doctor’s button. Use **Take over at desk** if equipment fails. The same queue, missed list, estimates and any emergency halt survive. The boards can still display updates. A control change invalidates older commands. Never reset during a handover.
+6. With the boards installed, select **Switch to hardware**. Wait for the master to join. The desk becomes a monitor. Advance a room with its doctor button. For an outage demo disconnect only the internet uplink, keep the boards on and show the ESP32’s local phone display. Reconnect and wait for the pending count to reach zero. Choose **Take over at desk** and wait for the master to lock and release control.
 7. Reset in desk mode. Track A016 and advance four times to demonstrate 20, 15, 10, 5 and 0 minutes, then the turn alert. End the consultation, rate the visit on the phone and view **Insights** on the laptop. Sign out before handing over the device.
 
 ## Booking and timing
 
-Each room has an independent service order. The service assigns a walk-in number immediately. An online request stays provisional for one second from its first successful server submission. Requests that reach the server during this window at the same counter take priority. A walk-in arriving just before an online request has already been assigned a number. Once finalized, numbers are never changed. An idempotency key prevents retries of the same request from creating a second token. A conditional database update serializes competing changes. Short bursts of anonymous traffic are limited.
+Each room has its own service order. A walk-in receives a number immediately from the active controller. An online request stays provisional for at least one second after submission. A walk-in reaching the controller in that window gets priority in the same room. The number is final once confirmed. Network delays affect arrival order. This books a place in the current queue. It does not schedule a future appointment.
 
-“Offline” means a person walking up to the counter. This prototype requires internet for both methods. Taking over at the desk covers a board failure. If the shared service or internet is unavailable the controls pause to avoid two independent queues. Each screen shows the latest response and checks again about every 1.2 seconds while visible. Actual sync time includes network latency. Booking joins the current queue and does not schedule a future appointment.
+In **desk mode**, the server assigns numbers. In **hardware mode**, a single ESP32 assigns both online and walk-in numbers. It receives online requests from the server and returns confirmed numbers. One ESP8266 per doctor connects to the ESP32 over local Wi-Fi. The site polls about every 1.2 seconds while visible. A booking reference helps the same browser recover a lost reply.
+
+If the ESP32 loses internet after activation, local buttons keep working while it stays powered and has log space. The website warns about stale data and pauses new online bookings when the connection expires. Patient notices are available in English, Malayalam and Hindi. The ESP32 sends saved actions in order on reconnection. After a restart the master needs internet to verify ownership again. See the [offline limits and recovery procedure](hardware/README.md#operation-during-an-outage) before changing control.
 
 **Estimated wait = people ahead × average visit length − elapsed time on the current visit + remaining break.**
 
@@ -26,8 +30,8 @@ Elapsed time is capped at one average and is subtracted only when someone is ahe
 
 ## Hardware and software
 
-- [Three modules and wiring](hardware/README.md), [two-board Arduino sketch](hardware/CareQueueUnits/CareQueueUnits.ino), [speaker microSD files](hardware/CareQueue-Voice.zip), [optional USB kiosk](hardware/KIOSK.md).
-- [Views](src/page.tsx), [queue rules](src/queue.ts), [sync client](src/local.ts), [server handler](src/service.ts), [service tests](service.test.mjs) and [calculation tests](test.mjs).
+- [Three modules and wiring](hardware/README.md), [shared Arduino sketch](hardware/CareQueueUnits/CareQueueUnits.ino), [speaker microSD files](hardware/CareQueue-Voice.zip), [optional USB kiosk](hardware/KIOSK.md).
+- [Views](src/page.tsx), [queue rules](src/queue.ts), [sync client](src/local.ts), [server handler](src/service.ts), [ESP32 sync and handover](src/hub.ts), [service tests](service.test.mjs) and [calculation tests](test.mjs).
 - The patient screen remembers the selected number on that device. The shared queue is stored in the hosted service. A browser refresh, leaving the staff screens, signing out or 15 minutes of inactivity locks the desk. Keep the private access sheet separate from GitHub and the presentation.
 - Malayalam uses embedded eSpeak NG speech. English and Hindi use installed device voices on the website. To regenerate web clips, install NumPy, espeakng-loader 0.2.4 and FFmpeg, run `python make-voice.py` and rebuild. Physical speaker files are generated separately.
 
@@ -35,6 +39,13 @@ Elapsed time is capped at one average and is subtracted only when someone is ahe
 
 GitHub Pages serves the built index.html. With Node.js 24 run `npm ci`, `npm test` and `npm run build`. Tests use in-memory SQLite and disposable credentials. The public front end points to the shared demo. Use an isolated service when experimenting.
 
-The deployed server is separate from Pages. The Worker routes /api/queue to handle(request, env) in src/service.ts with a copy of src/queue.ts. Its DB binding has one table created by the migration in [schema.sql](server/schema.sql). The three secret bindings STAFF_HASH, DOCTOR_HASH and COUNTER_HASH hold lowercase SHA-256 hex digests of independent high-entropy random codes. Changing the bindings requires redeployment. Supply codes only through the operator form or the corresponding private board configuration over HTTPS. No codes are distributed with this repository.
+Run the local queue test from the repository root with a C++17 compiler.
 
-The server checks caller permissions and control mode on changes. Public responses exclude staff visits, device health, feedback data, booking references and command history. Doctor and counter responses contain a compact room snapshot. See [the Worker adapter](server/worker.ts). When self-hosting, change the allowed Pages origin and endpoints in both clients, initialize a new DB and provision your own keys. Updating GitHub alone does not redeploy the server.
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror hardware/tests/queue.cpp -o queue-test
+./queue-test
+```
+
+The server runs separately from GitHub Pages. The [Worker adapter](server/worker.ts) routes /api/queue to [service.ts](src/service.ts), which imports [queue.ts](src/queue.ts) and [hub.ts](src/hub.ts). Its DB binding uses [schema.sql](server/schema.sql). STAFF_HASH and COUNTER_HASH are SHA-256 hex digests of separate private codes for the staff form and ESP32 sync respectively. The legacy DOCTOR_HASH grants no queue access. Room keys stay on the paired boards. Never put real credentials into the public site or repository.
+
+Staff authorization and control mode are checked on the server. Public responses exclude visit history, device details, feedback, other booking references and command history. Conditional writes check the database revision. The service tracks the owning ESP32, control session and last acknowledged action to avoid duplicate changes. For self-hosting, update the allowed origin in service.ts and the service addresses in local.ts and Master.h, create the database, provision your own keys and deploy the server separately. Publishing to GitHub alone only updates the frontend.
