@@ -81,9 +81,11 @@ bool readImage(JsonDocument &d){
   for(int i=0;i<3;i++)if(announce[i])signalRoom(i);
   return true;
 }
+String scanId;
 bool handleCloud(const String &payload){
   JsonDocument d;
   if(deserializeJson(d,payload))return false;
+  scanId=d["scanId"]|"";
   if(d["rooms"].is<JsonArray>())return readImage(d);
   if(!data.active||d["mode"]!="hardware"||d["epoch"].as<int>()!=data.epoch||!d["ack"].is<uint32_t>())return false;
   draft=data;
@@ -144,6 +146,7 @@ void pump(){
   int mask=0;
   for(int i=0;i<3;i++)if(seen[i]&&millis()-seen[i]<5500)mask|=1<<i;
   b["doctors"]=mask;
+  if(scanId.length()==36){b["scanId"]=scanId;b["rssi"]=WiFi.RSSI();}
   auto events=b["events"].to<JsonArray>();
   for(int i=0;i<data.count&&i<12;i++){
     const auto &e=data.log[i];auto j=events.add<JsonArray>();
