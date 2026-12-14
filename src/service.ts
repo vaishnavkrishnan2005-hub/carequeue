@@ -47,7 +47,16 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  const key=role+'-'+id
  if(op==='sync'){
   if(role!=='counter')return err('Master access required.',403)
-  return reply(sync(d,b,now,mark))
+  const packet=sync(d,b,now,mark)
+  const scan=(d as Doc & {scan?:{id:string,expires:number,report?:object}}).scan
+  if(scan&&!scan.report&&now<scan.expires){
+   if(b.scanId!==scan.id)return reply({...packet,scanId:scan.id})
+   if(Number.isInteger(b.rssi)&&b.rssi>=-127&&b.rssi<=0&&Number.isInteger(b.doctors)&&b.doctors>=0&&b.doctors<8){
+    scan.report={at:now,rssi:b.rssi,doctors:b.doctors,backup:b.backup,pending:b.left}
+    mark()
+   }
+  }
+  return reply(packet)
  }
  if(board)return err('Use firmware v2. Doctor boards connect locally.',403)
  if(op==='login'&&!staff)return err('Check the staff code.',403)
@@ -131,16 +140,30 @@ export async function handle(req:Request,env:any,clock=Date.now){
  if(Number(req.headers.get('Content-Length'))>2048)return err('Request too large.',413)
  const b=req.method==='GET'?{}:await req.json().catch(()=>null) as any
  if(!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>2048)return err('Bad request.',400)
- const role=await identify(b.key,env)
+ const diagnostic=b.op==='scanStart'||b.op==='scanRead'
+ if(diagnostic && (typeof b.key!=='string'||b.key.length<24||b.key.length>100||
+    await secure(b.key)!==env.DEVELOPER_HASH||await identify(b.key,env)!==null))
+   return err('Developer access required.',403)
+ const role=diagnostic?'guest':await identify(b.key,env)
  if(!role)return err('Access code rejected.',403)
  const db=env.DB
  for(let attempt=0;attempt<12;attempt++){
   const row=await db.prepare('SELECT revision,doc FROM queues WHERE id=1').first()
   const d:Doc=row?JSON.parse(row.doc):fresh()
   const now=clock()
-  let dirty=mature(d,now)
+  let dirty=false
+  const record=d as Doc & {scan?:{id:string,expires:number,report?:object}}
+  if(diagnostic){
+   let scan=record.scan
+   if(b.op==='scanStart'&&(!scan||scan.report||scan.expires<=now)){
+    record.scan=scan={id:crypto.randomUUID(),expires:now+20000}
+    dirty=true
+   }
+   if(!scan||(b.op==='scanRead'&&b.id!==scan.id))return err('Scan no longer available.')
+   if(!dirty)return reply({id:scan.id,report:scan.report,expired:now>=scan.expires})
+  }else dirty=mature(d,now)
   let result:Response
-  try{result=apply(d,b,role,now,()=>{dirty=true})}
+  try{result=diagnostic?reply({id:record.scan!.id}):apply(d,b,role,now,()=>{dirty=true})}
   catch(e){return err(e instanceof Error?e.message:'Invalid queue request.')}
   if(!dirty)return result
   // Only a writer still looking at the same database revision may commit.
