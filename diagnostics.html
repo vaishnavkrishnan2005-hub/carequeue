@@ -1,0 +1,35 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>CareQueue | Hardware scan</title>
+<style>body{background:#eef6f6;color:#123147;font:17px/1.6 system-ui;margin:8vh auto;width:min(90%,540px)}main{background:white;padding:6%;border-radius:22px}strong{color:#00766d}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;border:1px solid #adc4cd;border-radius:10px;margin:6px 0}button{background:#006b61;color:white;cursor:pointer}button:disabled{opacity:.6}output{display:block;white-space:pre-line;margin:16px 0}</style>
+<strong>CareQueue / Developer</strong><main><h1>Hardware scan</h1>
+<label>Developer key<input type=password autocomplete=off maxlength=100></label>
+<button>Scan hardware</button><output aria-live=polite></output>
+<small>Room status uses the last 5.5 seconds of check-ins. A silent room may be uninstalled or disconnected. Buttons and screens need a local check.</small></main>
+<script>
+const btn=document.querySelector('button'),out=document.querySelector('output'),input=document.querySelector('input')
+btn.onclick=async()=>{
+ const key=input.value
+ input.value=''
+ if(key.length<24){out.textContent='Enter your developer key.';return}
+ btn.disabled=true
+ const post=async(op,id)=>{
+ const r=await fetch('https://carequeue-srp-live.grainycurl9.chatgpt.site/api/queue',{method:'POST',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(7000),body:JSON.stringify({op,key,id})})
+ if(!r.ok)throw Error(r.status===403?'Developer access denied.':'Scan unavailable. Check the service.')
+ return r.json()
+ }
+ try{
+ out.textContent='Waiting for the ESP32…'
+ const {id}=await post('scanStart')
+ if(!id)throw Error('Scan service unavailable.')
+ for(let i=0;i<21;i++){
+ await new Promise(done=>setTimeout(done,1000))
+ const {report:r,expired}=await post('scanRead',id)
+ if(r){
+ out.textContent=['ESP32 replied · '+new Date(r.at).toLocaleTimeString(),'Wi-Fi signal · '+r.rssi+' dBm','Backup power reported · '+(r.backup?'Yes':'No'),'Pending events · '+r.pending,...['04','05','06'].map((room,j)=>'Room '+room+' · '+(r.doctors&(1<<j)?'Recent check-in':'No recent check-in'))].join('\n')
+ return
+ }
+ if(expired)break
+ }
+ out.textContent='No fresh ESP32 reply. Check connectivity and firmware.'
+ }catch(e){out.textContent=e.message}finally{btn.disabled=false}
+}
+</script>
