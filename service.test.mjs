@@ -2,12 +2,17 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
-import {handle} from './src/service.ts'
+import {fresh,handle} from './src/service.ts'
 import {estimate} from './src/queue.ts'
 const sha=k=>createHash('sha256').update(k).digest('hex')
-function setup(){
+function setup(seed=true){
  const sqlite=new DatabaseSync(':memory:')
  sqlite.exec('CREATE TABLE queues(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL,doc TEXT NOT NULL)')
+ if(seed){
+  const d=fresh()
+  d.q.lines.forEach((l,r)=>l.list=Array.from({length:[7,3,5][r]},(_,i)=>'ABC'[r]+String([12,8,4][r]+i).padStart(3,'0')))
+  sqlite.prepare('INSERT INTO queues VALUES(1,1,?)').run(JSON.stringify(d))
+ }
  const env={STAFF_HASH:sha('staff'),DOCTOR_HASH:sha('doctor'),COUNTER_HASH:sha('counter'),DB:{
    prepare(query){
     const st=sqlite.prepare(query)
@@ -241,4 +246,57 @@ test('master decides cancellation, including call in flight',async()=>{
   assert.deepEqual(result.cancelling,[])
   assert.equal(result.queue.lines[0].list.includes(value),race)
  }
+})
+test('empty opening, independent room numbers, no reload reset and clean start',async()=>{
+ const {call,tick}=setup(false)
+ const empty=await call()
+ assert.deepEqual(empty.queue.lines.map(x=>x.list),[[],[],[]])
+ const id=randomUUID()
+ await call('','book',{id})
+ tick(999)
+ assert.equal((await call('staff','issue')).ticket,'A001')
+ tick(1)
+ assert.equal((await call('','book',{id})).ticket,'A002')
+ assert.equal((await call('staff','issue',{r:1})).ticket,'B001')
+ assert.equal((await call('staff','issue',{r:2})).ticket,'C001')
+ const l=(await call()).queue.lines[0]
+ assert.equal(estimate(l,'A002').wait,5)
+ const z=await call('staff','reset',{changes:l.changes})
+ assert.deepEqual(z.queue.lines.map(x=>x.list),[[],[],[]])
+ assert.equal((await call('staff','issue',{epoch:1,round:1})).ticket,'A001')
+})
+test('automatic room priority, emergency, counter retry, timeout, stale commands and reconnect',async()=>{
+ const {call,tick}=setup(false)
+ const sync=(epoch,commands=[],doctors=1,backup=false)=>call('counter','sync',{...packet,autoV1:true,commands,epoch,doctors,backup})
+ const cmd=(op,n,rev=0)=>[0,op,rev,String(n).padStart(24,'0')]
+ assert.equal((await sync(0)).epoch,1)
+ assert.deepEqual((await call('staff')).control,{counter:true,rooms:[true,false,false]})
+ await call('staff','issue',{epoch:1},409)
+ await call('staff','halt',{epoch:1},409)
+ await call('staff','halt',{epoch:1,r:1})
+ const id=randomUUID()
+ await call('','book',{id})
+ tick(990)
+ for(let i=0;i<2;i++)assert.deepEqual((await sync(1,[cmd('walk',1)])).rooms[0].list,['A001'])
+ tick(20)
+ assert.equal((await call('','book',{id})).ticket,'A002')
+ const rev=(await call()).queue.lines[0].changes
+ await call('staff','next',{epoch:1,changes:rev},409)
+ const stop=await sync(1,[cmd('halt',2,rev)])
+ assert.equal(stop.rooms[0].halted,true)
+ await call('staff','unhalt',{epoch:1,changes:stop.rooms[0].changes},409)
+ const resume=await sync(1,[cmd('unhalt',3,stop.rooms[0].changes)])
+ tick(12001)
+ const desk=await call('staff')
+ assert.deepEqual(desk.control,{counter:false,rooms:[false,false,false]})
+ await call('staff','next',{epoch:1,changes:resume.rooms[0].changes})
+ const back=await sync(1,[cmd('next',4,resume.rooms[0].changes)])
+ assert.equal(back.epoch,2)
+ assert.deepEqual(back.rooms[0].list,['A002'])
+ assert.equal((await call('staff')).control.rooms[0],true)
+ await sync(2,[],1,true)
+ assert.equal((await call('staff','issue',{epoch:2})).ticket,'A003')
+ tick(6500);await sync(2,[],0);tick(6000);await sync(2,[],0)
+ assert.deepEqual((await call('staff')).control,{counter:true,rooms:[false,false,false]})
+ await call('staff','halt',{epoch:2})
 })

@@ -35,7 +35,7 @@ These are example GPIO numbers for the stated boards. Match your exact modules, 
 | GPIO16 D0 | Recall to ground with external 10 kΩ pull-up to 3.3 V | Put the oldest missed token next. An idle room calls it immediately. |
 | GPIO14 D5 | Halt to ground | Press once to halt calls. Release, then hold again for about two seconds to resume. |
 
-The OLED shows **LOCKED** in software mode. Emergency halt pauses calls for the selected room indefinitely and hides estimates until resumed. It does not cancel bookings. It depends on a successful local request to the ESP32 and is a queue control for a demonstration. It cannot serve as an electrical emergency stop.
+The OLED shows **LOCKED** while controls are unavailable. Emergency halt pauses calls for the selected room indefinitely and hides estimates until resumed. It does not cancel bookings. It depends on a successful local request to the ESP32 and is a queue control for a demonstration. It cannot serve as an electrical emergency stop.
 
 ### Display, speaker and counter
 
@@ -56,8 +56,10 @@ The QR204 prints a plain text token and room using ESC/POS. The web slip include
 
 ## Operation during an outage
 
-- **Desk mode** uses the hosted service. Hardware buttons are locked. If the browser loses its connection, its queue is marked as last known and changes pause.
-- **Hardware mode** makes one ESP32 the only token allocator. Doctor units poll their own rooms locally. The MAX7219 cycles through the rooms and switches to a new call. A phone on the ESP32 network can open http://192.168.4.1/ for the actual local status, power source, current and next tokens, waiting and missed counts and pending changes.
+- **Automatic control (default)** gives a connected doctor board priority for Next, Repeat, Absent, Recall, Halt and Resume in its own room. The counter controls walk-ins unless running on backup. Online booking remains open. The master sends requests to the shared service and prints only after confirmation. Check the queue before retrying an unconfirmed action. Do not rely on this prototype as a safety interlock.
+- **Automatic fallback** unlocks matching desk buttons 12 seconds after the last reported signal. Allow about two extra seconds for local polling and a further browser refresh. The desk needs a working internet connection. A board reporting normally with a broken button is indistinguishable from a working board. Disconnect that board for the fallback test. Reconnection restores priority automatically.
+- **Planned outage** requires selecting Prepare for offline use while online. Wait for a live sync. Without this step, disconnected boards cannot advance independently. This avoids two separate queues. The following rules apply during offline protection.
+- **Offline protection** makes one ESP32 the only token allocator. Doctor units poll their own rooms locally. The MAX7219 cycles through the rooms and switches to a new call. A phone on the ESP32 network can open http://192.168.4.1/ for the actual local status, power source, current and next tokens, waiting and missed counts and pending changes.
 - **Internet failure with the ESP32 still running** leaves the local network and buttons available. The ESP32 writes actions to flash before accepting them. It allows up to 64 active plus missed tokens per room and 128 unacknowledged actions across all rooms. The 128th fills the log. Controls then lock until synchronization frees space. There is no automatic desk takeover.
 - **Power loss or restart** requires an internet check before the ESP32 unlocks again. A saved log survives an ordinary restart. Keep the master, doctor units and essential peripherals on suitable backup power for uninterrupted local operation. GPIO27 indicates power availability. It does not switch the power supply.
 - **Website** marks the master unreachable after about 12 seconds without a recorded heartbeat, plus browser polling. This cannot distinguish a dead master from a broken internet link. Online booking pauses. During detection a request can remain provisional. Keep the same browser open and check the result before trying again.
@@ -65,20 +67,20 @@ The QR204 prints a plain text token and room using ESC/POS. The web slip include
 
 ### Returning control to staff
 
-Select **Take over at desk**. If a master claimed the queue, the desk waits for outstanding bookings and local actions to sync. The ESP32 saves a locked state and acknowledges release. Only then can the desk issue or advance tokens. If no master ever joined, the desk can return immediately.
+Select **Resume automatic control**. If a master claimed the queue, the desk waits for outstanding bookings and local actions to sync. The ESP32 saves a locked state and acknowledges release. Only then can the desk issue or advance tokens. If no master ever joined, the desk can return immediately.
 
 **Last resort for a failed controller only.** If the ESP32 is unreachable and cannot reconnect, physically disconnect both its main and backup supplies. Confirm it is off. In Staff expand **ESP32 has failed?** and follow recovery. The site cannot verify physical isolation. This abandons unsynced changes and skips up to 128 unused numbers per room, capped at 999. Check printed slips, missed calls, pending online requests and the current consultation manually. Keep the old master isolated. An unreconciled journal stays locked. Reconcile the records before re-provisioning a failed board or resetting the demo. Never force recovery for a temporary internet outage.
 
 ## Bench checklist
 
-Use simulated tokens only. Reset in desk mode when nobody else is using the shared demo. For a one-room build use Room 04 throughout.
+Use simulated tokens only. Select Start new day when nobody else is using the shared demo.
 
-1. Confirm the doctor buttons do nothing in desk mode. Select **Switch to hardware → Enable hardware**. Verify the desk buttons lock and the doctor OLED reads HARDWARE. Check A012, B008 and C004 on the fitted units.
-2. Press Repeat in 04. A012 should be called again. Press Absent, then Recall. A013 should stay current with A012 next. Press Next and verify A012 comes back. Rooms 05 and 06 should stay unchanged.
+1. Confirm all rooms are empty. Connect the master and Room 04 doctor unit. Issue two walk-ins and check A001 and A002. Verify that only Room 04 doctor controls lock on the website.
+2. Press Repeat in 04. A001 should be called again. Press Absent, then Recall. A002 should stay current with A001 next. Press Next and verify A001 comes back. Rooms 05 and 06 should stay unchanged.
 3. Press Halt, verify StoP on the matrix and check the patient estimate is suspended. Release, then hold Halt for about two seconds to resume.
-4. Close the GPIO27 bench contact. With the counter enabled, confirm an online booking for 04 and press its walk-in button within one second. If the walk-in reaches the master before the online order it receives A019, followed by online A020. Check the slip and the web service order. Open the contact and verify that the button issues no token and prints nothing.
-5. Close the contact again. Keep the ESP32 powered, disconnect just its internet uplink and leave a phone joined to the ESP32. Watch for LOCAL on the OLED. Try Next and a walk-in. Verify the phone shows the changes and a rising pending count. On a separate internet connection check that the website pauses booking and warns about the last known queue.
+4. Close the GPIO27 bench contact. With the counter enabled, confirm an online booking for 04 and press its walk-in button within one second. If the walk-in reaches the service before the online order matures it receives the lower number. Check the slip and the web service order. Open the contact and verify that the button issues no token and prints nothing.
+5. Choose Prepare for offline use and confirm. Wait for sync. Close the contact again. Keep the ESP32 powered, disconnect just its internet uplink and leave a phone joined to the ESP32. Watch for LOCAL on the OLED. Try Next and a walk-in. Verify the phone shows the changes and a rising pending count. On a separate internet connection check that the website pauses booking and warns about the last known queue.
 6. Restore internet. Wait for Pending sync to reach zero. Compare numbers and missed tokens on both screens. Verify online booking resumes and the same slip has only one entry.
-7. Request **Take over at desk**. Wait for the doctor OLED to show LOCKED. Pressing Next on the board must have no effect. Advance once on the desk and verify the board mirrors the change.
+7. Select Resume automatic control. Disconnect the doctor board, wait for desk control, then advance at the desk. Reconnect and verify that the board receives the updated token and the desk locks those actions again.
 
 The voltage levels, speaker, printer, power switching, timing and button response still require physical tests. The ESP32 uses TLS with [Roots.h](CareQueueUnits/Roots.h) and network time. Update trust anchors if needed and keep verification enabled. [voice.py](voice.py) regenerates the 51 synthetic clips with espeakng-loader 0.2.4 and FFmpeg.

@@ -28,7 +28,7 @@ Start with **one classic ESP32 DevKit and one ESP8266 D1 mini for Room 04**. Onc
 | 3 | Doctor-05.h | LOLIN(WEMOS) D1 R2 & mini | 05 · General Medicine · B | GPIO21 |
 | 4 | Doctor-06.h | LOLIN(WEMOS) D1 R2 & mini | 06 · ENT · C | GPIO22 |
 
-5. Power the ESP32 and your doctor board. Keep the internet available through the first sync. Go to **Staff sign in → Switch to hardware → Enable hardware**. Wait for the OLED to say **HARDWARE**. Use only the rooms you have fitted. The control switch applies to all rooms together.
+5. Flash the updated ESP32 master. The ESP8266 sketch is unchanged. Power the boards and connect to the internet. Open Staff and select the linked room. The OLED should say **HARDWARE** and Staff should say **Doctor board in control**. Other rooms use the desk until their boards join. There is no routine mode switch.
 6. For your phone display, find CQ_AP_NAME and CQ_AP_PASS in the private ESP32 header. Join that Wi-Fi and choose to stay connected if the phone warns of no internet. Open **http://192.168.4.1/** in the browser. This local view is read-only and refreshes every three seconds. Keep a second phone on mobile data or use the laptop for the public website.
 
 Keep all generated files and compiled binaries private. Never upload them to GitHub, show them on a projector or send them with your report. If you change the uplink, edit only CQ_SSID and CQ_PASS in your private ESP32 header, copy it as Config.h and upload the ESP32 again after syncing. Keep the pairing values unchanged.

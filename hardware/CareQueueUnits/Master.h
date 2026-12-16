@@ -18,7 +18,21 @@ QueueHandle_t outgoing,incoming;
 struct Reply {int status; String body;};
 bool inFlight=false;
 bool live(){return connected&&millis()-lastCloud<12000;}
-bool working(){return verified&&!fault&&data.allowed();}
+// In automatic operation only server-confirmed snapshots affect the OLED,
+ // announcements and printer. Each slot keeps its ID across HTTP retries.
+bool automatic=false;
+struct Input {String id; cq::Op op; int rev; uint32_t started;};
+Input inputs[6];
+bool working(){return verified&&!fault&&(automatic?(live()&&millis()-lastSend<6000):data.allowed());}
+bool pendingInput(){for(auto &x:inputs)if(x.id.length())return true;return false;}
+bool submit(int r,cq::Op op){
+  auto &x=inputs[r+(op==cq::Walk?3:0)];
+  if(x.id.length()&&op!=cq::Halt)return false;
+  char id[25];
+  for(int i=0;i<3;i++)snprintf(id+i*8,9,"%08lx",(unsigned long)esp_random());
+  x={String(id),op,data.rooms[r].revision,millis()};
+  return true;
+}
 String textOf(uint16_t n){char out[5];cq::format(n,out);return String(out);}
 bool save(){
   // One atomic NVS blob holds both the queue and unsent operations.
@@ -34,6 +48,7 @@ void signalRoom(int r){
 }
 bool record(int r,cq::Op op,uint32_t order=0){
   if(!working())return false;
+  if(automatic)return submit(r,op);
   draft=data;
   if(!draft.accept(r,op,order,onBackup()))return false;
   bool signal=draft.rooms[r].call!=data.rooms[r].call||
@@ -77,6 +92,17 @@ bool readImage(JsonDocument &d){
     announce[i]=verified&&(l.call!=old.call||l.at(0)!=old.at(0)||l.halted!=old.halted||l.delay!=old.delay);
   }
   if(persist){if(!save())return false;}else data=draft;
+  automatic=!hw&&d["autoV1"]==true;
+  for(int i=0;i<6;i++){
+    auto &x=inputs[i];
+    if(!x.id.length())continue;
+    if(!automatic){x.id="";continue;}
+    const char *result=d["results"][x.id]|"";
+    if(!*result)continue;
+    if(x.op==cq::Walk&&cq::parse(result)&&!onBackup())printTicket(i%3,String(result));
+    if(!strcmp(result,"expired")||!strcmp(result,"rejected"))Serial.println("Check queue before retrying");
+    x.id="";
+  }
   verified=true;
   for(int i=0;i<3;i++)if(announce[i])signalRoom(i);
   return true;
@@ -141,13 +167,22 @@ void pump(){
     delete res;
   }
   if(WiFi.status()!=WL_CONNECTED){connected=false;return;}
-  if(inFlight||time(nullptr)<1700000000||millis()-lastSend<(live()?(data.count||data.releasing?180U:1100U):2500U))return;
+  if(inFlight||time(nullptr)<1700000000||millis()-lastSend<(live()?(data.count||data.releasing||pendingInput()?180U:1100U):2500U))return;
   JsonDocument b;
   b["key"]=CQ_DEVICE_KEY;b["op"]="sync";b["uid"]=data.uid;
   b["epoch"]=data.epoch;b["base"]=data.base;b["left"]=data.count;
+  b["autoV1"]=true;
+  auto commands=b["commands"].to<JsonArray>();
+  if(automatic)for(int i=0;i<6;i++){
+    auto &x=inputs[i];
+    if(!x.id.length())continue;
+    if(millis()-x.started>=6000){x.id="";Serial.println("Input timed out. Verify queue.");continue;}
+    auto c=commands.add<JsonArray>();
+    c.add(i%3);c.add(cq::names[x.op]);c.add(x.rev);c.add(x.id);
+  }
   b["cancelV1"]=true;b["release"]=data.releasing;b["backup"]=onBackup();
   int mask=0;
-  for(int i=0;i<3;i++)if(seen[i]&&millis()-seen[i]<5500)mask|=1<<i;
+  for(int i=0;i<3;i++)if(seen[i]&&millis()-seen[i]<2000)mask|=1<<i;
   b["doctors"]=mask;
   auto events=b["events"].to<JsonArray>();
   for(int i=0;i<data.count&&i<12;i++){
@@ -237,7 +272,7 @@ void buttons(){
 void run(){
   if(fault){digitalWrite(READY_LED,LOW);showToken(" OFF");delay(100);return;}
   buttons();local.handleClient();buttons();pump();
-  digitalWrite(READY_LED,working()&&!onBackup()?HIGH:LOW);
+  digitalWrite(READY_LED,working()&&!onBackup()&&(!automatic||!pendingInput())?HIGH:LOW);
   if(millis()-lastRotate>3200){showing=(showing+1)%3;lastRotate=millis();}
   const auto &l=data.rooms[showing];
   String t=(!verified||(!data.active&&!live()))?" OFF":l.halted?"StoP":l.delay?"PA-S":l.n?textOf(l.at(0)):String("----");

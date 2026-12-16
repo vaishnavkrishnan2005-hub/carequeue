@@ -5,6 +5,7 @@ export type Pending={key:string,room:number,due:number,order:number}
 export type Hub={supportsCancel?:boolean,uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
 export type Device={seen:number,backup:boolean}
 export type Doc={
+ auto?:{uid:string,seen:number,doctors:number[],backup:boolean,results:Record<string,string>},
  withdraw?:{room:number,order:number,token:string}[],q:State,pending:Pending[],tickets:Record<string,string>,ops:Record<string,number>,
  devices:Record<string,Device>,burst:number[],hub?:Hub,serial?:number
 }
@@ -37,7 +38,7 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   if(d.pending.length)throw Error('Finish pending bookings and retry.')
   if(d.q.lines.some((l,i)=>l.delay||total(d.q,i)>cap))throw Error('Resume breaks and keep each room at 64 active and missed tokens or fewer.')
  }
- delete d.hub
+ delete d.hub;delete d.auto
  d.q=update(d.q,'mode',r,value)
 }
 function image(q:State){
@@ -80,6 +81,45 @@ function replay(d:Doc,event:any,now:number){
  }else if(token!==(l.list[0]||'')||(!token&&op!=='halt'&&op!=='unhalt'))throw Error('Current token mismatch')
  d.q=update(q,op,r,op==='recall'?token:null)
 }
+// Automatic operation uses one authoritative queue. No device may advance
+// a private copy and print it while the desk could be taking over.
+export const doctorKeys=['next','miss','repeat','recall','halt','unhalt']
+export function control(d:Doc,now:number){
+ const a=d.auto,online=!!a&&d.q.mode==='desk'&&now-a.seen<ttl
+ return {counter:online&&!a!.backup,rooms:[0,1,2].map(i=>online&&now-a!.doctors[i]<ttl)}
+}
+function automatic(d:Doc,b:any,now:number,mark:()=>void){
+ if(d.auto&&now-d.auto.seen<ttl&&d.auto.uid!==b.uid)throw Error('Another master is connected.')
+ if(!d.auto||d.auto.uid!==b.uid||now-d.auto.seen>=ttl){
+  d.q.epoch++;d.q.version++
+  d.auto={uid:b.uid,seen:now,doctors:[-ttl,-ttl,-ttl],backup:b.backup,results:{}}
+ }
+ const a=d.auto
+ a.seen=now;a.backup=b.backup
+ for(let i=0;i<3;i++)if(b.doctors&(1<<i))a.doctors[i]=now
+ mark()
+ const results:Record<string,string>={}
+ if(!Array.isArray(b.commands)||b.commands.length>6)throw Error('Invalid command list')
+ for(const c of b.commands){
+  const [r,op,rev,id]=c
+  if(!Number.isInteger(r)||r<0||r>2||typeof id!=='string'||!/^[a-f0-9]{24}$/.test(id))throw Error('Invalid input')
+  if(b.epoch!==d.q.epoch){results[id]='expired';continue}
+  if(a.results[id]){results[id]=a.results[id];continue}
+  const l=d.q.lines[r]
+  let result='rejected'
+  if(op==='walk'&&!b.backup&&last(d.q,r)<999&&total(d.q,r)<cap){
+   d.q=update(d.q,'issue',r,'walk-in');result=d.q.sel
+  }else if(doctorKeys.includes(op)&&control(d,now).rooms[r]&&(op==='halt'||rev===l.changes)
+    &&l.halted===(op==='unhalt')&&(op!=='recall'||l.missed.length)
+    &&(!['next','miss','repeat'].includes(op)||(l.list.length&&!l.delay))){
+   d.q=update(d.q,op,r,op==='recall'?l.missed[0]:null);result='ok'
+  }
+  results[id]=a.results[id]=result
+  const ids=Object.keys(a.results)
+  if(ids.length>256)delete a.results[ids[0]]
+ }
+ return results
+}
 export function sync(d:Doc,b:any,now:number,mark:()=>void){
  if(typeof b.uid!=='string'||!/^[a-f0-9]{16,32}$/.test(b.uid)||!Number.isInteger(b.epoch)||
    !Number.isSafeInteger(b.base)||b.base<0||!Array.isArray(b.events)||b.events.length>12||
@@ -97,6 +137,10 @@ export function sync(d:Doc,b:any,now:number,mark:()=>void){
  const snapshot=()=>({mode:d.q.mode,epoch:d.q.epoch,round:d.q.round,rooms:image(d.q),ack:0})
  if(d.q.mode==='desk'){
   if(b.left)throw Error('Unsynced events after forced takeover. Keep this unit isolated.')
+  if(b.autoV1===true){
+   const results=automatic(d,b,now,mark)
+   heartbeat();return {...snapshot(),autoV1:true,results}
+  }
   heartbeat();return snapshot()
  }
  if(d.hub&&d.hub.uid!==b.uid)throw Error('Another master owns this queue.')

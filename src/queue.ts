@@ -4,7 +4,7 @@ function line(list:string[],minutes:number){
  return {list,minutes,halted:false,call:0,changes:0,automatic:false,elapsed:0,delay:0,missed:[] as string[],done:[] as string[],history:[minutes-1,minutes+1,minutes,minutes-1,minutes+1],skips:0,returns:0}
 }
 export function initial(){
- return {version:0,floor:[0,0,0],epoch:0,mode:"desk",round:0,source:{} as Record<string,string>,sel:'',lines:[line(ids('A',12,7),5),line(ids('B',8,3),4),line(ids('C',4,5),7)],ratings:{} as Record<string,number>,
+ return {version:0,floor:[0,0,0],epoch:0,mode:"desk",round:0,source:{} as Record<string,string>,sel:'',lines:[line([],5),line([],4),line([],7)],ratings:{} as Record<string,number>,
  visits:[] as {id:string,room:number,duration:number,wait:number,predicted:number}[], waited:{} as Record<string,number>, predictions:{} as Record<string,number>}
 }
 export type State=ReturnType<typeof initial>

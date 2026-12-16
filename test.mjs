@@ -1,8 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {initial,update,estimate,where,avg,all} from './src/queue.ts'
+import {initial as empty,update,estimate,where,avg,all} from './src/queue.ts'
 import QR from 'qrcode-generator'
 import jsQR from 'jsqr'
+function initial(){
+ const s=empty()
+ s.lines.forEach((l,r)=>l.list=Array.from({length:[7,3,5][r]},(_,i)=>'ABC'[r]+String([12,8,4][r]+i).padStart(3,'0')))
+ return s
+}
 test('five minutes per visit, exact turn, completion and reset',()=>{
  let s=initial()
  for(const n of [20,15,10,5,0,0]){

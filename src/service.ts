@@ -2,7 +2,7 @@
 // This module runs only on the queue service. No credentials are built into Pages.
 import {initial,update} from './queue.ts'
 type Role='guest'|'staff'|'doctor'|'counter'
-import {sync,link,canBook,changeMode,last,cap,type Doc} from './hub.ts'
+import {control,doctorKeys,sync,link,canBook,changeMode,last,cap,type Doc} from './hub.ts'
 export const fresh=():Doc=>({q:initial(),pending:[],tickets:{},ops:{},devices:{},burst:[]})
 const origin='https://vaishnavkrishnan2005-hub.github.io'
 const headers={'Cache-Control':'private, no-store','Access-Control-Allow-Origin':origin,'Vary':'Origin','X-Content-Type-Options':'nosniff'}
@@ -72,6 +72,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
   const pending=d.pending.find(p=>p.key===key)
   if(!d.tickets[key]&&!pending){
    if(op==='issue'){
+    if(control(d,now).counter)return err('Use the connected counter button.')
     if(b.epoch!==q.epoch||q.mode!=='desk')return err('This controller is inactive.')
 
    }
@@ -104,6 +105,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     changeMode(d,value,r,now)
    }else{
     if(q.mode!=='desk')return err('This controller is inactive.')
+    if(doctorKeys.includes(op)&&control(d,now).rooms[r])return err('Doctor controls are active in this room.')
     if(op!=='halt'&&b.changes!==l.changes)return err('This room changed. Check the current token and try again.')
     if(l.halted&&!['unhalt','reset'].includes(op))return err('Queue halted. Resume first.')
     if(op==='move'&&r<2&&q.lines[1-r].halted)return err('Destination halted.')
@@ -135,7 +137,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  // placing a new booking. No sequential token lookup can claim a receipt.
  const ref=role==='guest'&&validKey(b.lookup)&&b.lookupRound===state.round?'guest-'+b.lookup:''
  const receipt=ref?(d.tickets[ref]||(d.pending.some(p=>p.key===ref)?'pending':'missing')):undefined
- return reply({cancelling:d.withdraw?.map(w=>w.token)||[],queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now),handover:!!d.hub?.drain})
+ return reply({control:staff?control(d,now):undefined,cancelling:d.withdraw?.map(w=>w.token)||[],queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now),handover:!!d.hub?.drain})
 }
 export async function handle(req:Request,env:any,clock=Date.now){
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type'}})
@@ -152,7 +154,16 @@ export async function handle(req:Request,env:any,clock=Date.now){
   const row=await db.prepare('SELECT revision,doc FROM queues WHERE id=1').first()
   const d:Doc=row?JSON.parse(row.doc):fresh()
   const now=clock()
-  let dirty=mature(d,now)
+  // Archive the known public prototype fixture once. Never reset an
+  // active controller, a pending booking or a newer session on page load.
+  let dirty=false
+  if(d.q.version===36&&d.q.round===4&&d.q.epoch===10&&d.q.mode==='desk'&&!d.pending.length&&
+     d.q.lines.map(l=>l.list.join()).join('|')==='A012,A013,A014,A015,A016,A017,A018,A019|B008,B009,B010|C004,C005,C006,C007,C008'){
+   const archive=d.q
+   Object.assign(d,fresh(),{q:update(archive,'reset'),archive})
+   dirty=true
+  }
+  dirty=mature(d,now)||dirty
   let result:Response
   try{result=apply(d,b,role,now,()=>{dirty=true})}
   catch(e){return err(e instanceof Error?e.message:'Invalid queue request.')}

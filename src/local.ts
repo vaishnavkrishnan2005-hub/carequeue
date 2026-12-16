@@ -27,7 +27,7 @@ export function useQueue(){
  const [queue,set]=useState(initial),ref=useRef(queue),key=useRef(''),session=useRef(0)
  const [staff,unlock]=useState(false),[devices,boards]=useState<any>({})
  const [connection,status]=useState('connecting'),[notice,say]=useState(''),[busy,setBusy]=useState(false)
- const [hub,hubStatus]=useState({link:'desk',booking:true,handover:false})
+ const [hub,hubStatus]=useState({control:{counter:false,rooms:[false,false,false]},link:'desk',booking:true,handover:false})
  const [cancelling,requests]=useState<string[]>([])
  const [pendingBook,setPending]=useState(false)
  const current=useRef(false),ready=useRef(false),counter=useRef(0),seq=useRef(0)
@@ -41,7 +41,7 @@ export function useQueue(){
    return
   }
   seq.current=n
-  hubStatus({link:body.link||'desk',booking:body.booking!==false,handover:!!body.handover})
+  hubStatus({control:body.control||{counter:false,rooms:[]},link:body.link||'desk',booking:body.booking!==false,handover:!!body.handover})
   const waiting:string[]=body.cancelling||[]
   requests(waiting)
   const w=withdrawal.current
