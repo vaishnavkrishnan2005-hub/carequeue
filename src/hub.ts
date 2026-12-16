@@ -1,10 +1,11 @@
 // Hub protocol v2. Only the ESP32 may allocate in hardware mode. The cloud
 // applies a contiguous, idempotent stream of operations from its journal.
-import {update,all,type State} from './queue.ts'
-export type Pending={key:string,room:number,due:number,order:number,walk?:boolean,onlineDeadline?:number}
+import {update,all,slots,type State} from './queue.ts'
+export type Pending={slot?:number,preferred?:number,key:string,room:number,due:number,order:number,walk?:boolean,onlineDeadline?:number}
 export type Hub={supportsCancel?:boolean,uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
 export type Device={seen:number,backup:boolean}
 export type Doc={
+ schema?:number,
  deskCommands?:Record<number,{key:string,op:string,value:any,epoch:number,changes:number,due:number}>,
  physical?:Record<number,{op:string,time:number}>,
  auto?:{uid:string,seen:number,doctors:number[],backup:boolean,results:Record<string,string>},
@@ -30,6 +31,7 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   if(link(d,now)!=='offline')throw Error('Recovery requires an unreachable hub.')
   // A powered-off master may have printed up to one full unsent journal.
   d.q.floor=[0,1,2].map(i=>Math.min(999,last(d.q,i)+journalLimit))
+  d.q.lines.forEach((l,i)=>{if(l.session)l.session.through=Math.max(l.session.through,d.q.floor[i])})
   for(const p of d.pending)d.tickets[p.key]='uncertain'
   d.pending=[];d.withdraw=[]
   value='desk'
@@ -37,15 +39,18 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   d.hub.drain=true
   return
  }else if(value==='hardware'){
+  if(d.q.lines.some(l=>l.session&&l.list.some(t=>t&&(!l.session!.places[t]?.arrived||l.session!.places[t]?.fixed))))throw Error('Confirm arrivals and finish preferred-time visits before local-only operation.')
+  for(const line of d.q.lines)if(line.session&&!line.list[0]&&line.list.length>1)throw Error('Call the first waiting patient before local-only operation.')
   if(Object.keys(d.deskCommands||{}).length)throw Error('Wait for the pending desk command.')
   if(d.pending.length)throw Error('Finish pending bookings and retry.')
   if(d.q.lines.some((l,i)=>l.delay||total(d.q,i)>cap))throw Error('Resume breaks and keep each room at 64 active and missed tokens or fewer.')
  }
+ if(value==='hardware')for(const l of d.q.lines)l.list=l.list.filter(Boolean)
  delete d.hub;delete d.auto
  d.q=update(d.q,'mode',r,value)
 }
 function image(q:State){
- return q.lines.map((l,i)=>({list:l.list.slice(0,cap),missed:l.missed.slice(0,cap),last:last(q,i),
+ return q.lines.map((l,i)=>({list:l.list[0]?l.list.slice(0,cap):[],standby:l.list[0]?undefined:l.list[1],missed:l.missed.slice(0,cap),last:last(q,i),
   call:l.call,halted:l.halted,delay:l.delay,changes:l.changes}))
 }
 const localOps=['walk','online','next','miss','repeat','recall','halt','unhalt','full','cancel','kept']
@@ -110,11 +115,11 @@ function automatic(d:Doc,b:any,now:number,mark:()=>void){
   if(a.results[id]){results[id]=a.results[id];continue}
   const l=d.q.lines[r]
   let result='rejected'
-  if(op==='walk'&&!b.backup&&last(d.q,r)<999&&total(d.q,r)<cap){
+  if(op==='walk'&&!b.backup&&(l.session?slots(l,r,true).length:last(d.q,r)<999)&&total(d.q,r)<cap){
    d.q=update(d.q,'issue',r,'walk-in');result=d.q.sel
   }else if(doctorKeys.includes(op)&&control(d,now).rooms[r]&&(op==='halt'||rev===l.changes)
     &&l.halted===(op==='unhalt')&&(op!=='recall'||l.missed.length)
-    &&(!['next','miss','repeat'].includes(op)||(l.list.length&&!l.delay))){
+    &&(!['next','miss','repeat'].includes(op)||((l.list[0]||op==='next'&&l.session)&&!l.delay))){
    d.physical??={}
    d.physical[r]={op,time:now}
    if(d.deskCommands)delete d.deskCommands[r]

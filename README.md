@@ -9,14 +9,20 @@ This SRP prototype uses simulated tokens only. All visitors share one demo queue
 ## How to present it
 
 1. Sign in as staff. **Start new day** clears all three rooms after confirmation. Use it only when everyone has finished. Opening a browser or restarting a board preserves the shared queue.
-2. On the Display screen check that all rooms are empty. Book a token in Room 04. A001 is immediately called. A002 waits five minutes at the default average. Rooms 05 and 06 start with B001 and C001.
-3. Advance once to call A002. Try Repeat, Mark absent and Recall. Check an issued number on the kiosk. Add further bookings to demonstrate cancellation and changing estimates.
+2. The waiting-room screen shows A000, B000 and C000 until each doctor presses Next. In Room 04 issue a walk-in for A001, book online with No preference for A002 and confirm arrival on the booking device.
+3. Press Next or Start consultation to call A001. Advance again for A002. Test automatic announcements on Display, using Test sound once if the browser requires a gesture. Manual Announce remains available.
 4. Connect the updated ESP32 and ESP8266. Try pressing Next at the desk and on the board together. Confirm that the queue advances once. Disconnect the ESP8266 and wait about 12–16 seconds. The desk should now skip the one-second wait.
 5. To demonstrate local operation, choose **Prepare for offline use** while online. Wait for the ESP32 to sync before disconnecting the internet. Restore connectivity, let it sync and select **Resume automatic control**.
 
 ## Booking and timing
 
-Physical walk-ins are confirmed on arrival at the service. Online bookings wait one second for a competing walk-in in the same room. Desk-issued walk-ins also wait one second while the physical counter is connected. For overlapping requests the counter gets priority, followed by the desk walk-in and the online patient. All receive separate numbers subject to capacity. Network delays affect arrival order. A confirmed number never changes.
+Online booking opens at 8 AM India time for the current day. Staff should select Start new day before opening if patients remain from a previous session. An empty, finished queue resets automatically on the next day. The planned start is 9 AM. The first Next records the actual start separately for each room. Start new day after 9 AM uses the current minute as a new planning baseline.
+
+The initial split reserves odd numbers for walk-ins and even numbers for online patients. Staff can change the walk-in share per room in 10% steps from 10% to 90%. Existing tokens keep their numbers. Unfilled reservations never block the doctor. No preference picks the first available online slot. A preferred time holds that slot and prevents an early call. A late start can shift the estimated visit. The service checks occupancy again at booking. Simultaneous requests are resolved using server arrival time.
+
+For online bookings keep the patient page open. The reminder appears 15 minutes before the estimate. Confirm arrival, give a 5, 10, 15 or 30 minute ETA up to twice, or cancel. The doctor can pass over held patients. Missed patients can confirm arrival and rejoin with the same number. A walk-in is already present. Only the booking browser or staff can confirm arrival.
+
+Offline protection uses the existing sequential on-device queue. Finish preferred visits and confirm outstanding arrivals before entering that mode. Scheduled slots, online arrival controls and the automatic doctor-start workflow require normal connected operation.
 
 During **automatic operation**, both doctor and desk controls are available. Next, Repeat, Mark absent, Recall and Resume calls from the desk wait one second when the room board is reporting. A hardware action reaching the service in that window cancels the pending desk action. Queue revisions prevent stale commands. Emergency halt bypasses this delay on both sides. The shared service needs internet. After 12 seconds without a signal, the corresponding desk controls skip the wait. With **offline protection**, the ESP32 manages the queue locally and the desk is read-only until handover.
 

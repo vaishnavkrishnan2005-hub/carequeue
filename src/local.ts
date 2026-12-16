@@ -52,7 +52,7 @@ export function useQueue(){
   if(next.round!==ref.current.round)ratings.current={}
   const preview=body.staff&&next.round===ref.current.round?ref.current.sel:''
   const id=ticket||(body.staff?preview:patient(next))
-  next.sel=where(next,id)>=0?id:body.staff?next.lines.find(l=>l.list.length)?.list[0]||'':''
+  next.sel=where(next,id)>=0?id:body.staff?next.lines.flatMap(l=>l.list).find(Boolean)||'':''
   if(!body.staff)next.ratings=ratings.current
   if(ticket&&!body.staff&&next.sel)save(trackKey,{id:next.sel,round:next.round})
   ready.current=true;status('online');boards(body.devices||{});set(ref.current=next)
@@ -120,7 +120,7 @@ export function useQueue(){
   const ticket=op==='book'||op==='issue'
   const pending=read(requestKey+'.'+op)
   const reuse=ticket&&pending?.round===q.round&&pending.r===r&&(op==='book'||Date.now()-pending.time<300000)
-  const id=op==='cancel'&&!key.current?read(proof(q.round,value)):op==='rate'?q.sel:reuse?pending.id:refId()
+  const id=['cancel','arrive','late'].includes(op)&&!key.current?read(proof(q.round,value?.token||value)):op==='rate'?q.sel:reuse?pending.id:refId()
   if(ticket)save(requestKey+'.'+op,{r,id,time:Date.now(),round:q.round})
   const body={op,r,id,value:op==='login'?null:value,round:q.round,epoch:q.epoch,changes:q.lines[r].changes,
     key:op==='login'?value:op==='book'?'':key.current}
@@ -157,7 +157,7 @@ export function useQueue(){
    }
    accept(out,n,out.ticket)
    return out.ticket||true
-  }catch(e:any){if(sid===session.current)failure(e)}
+  }catch(e:any){if(ticket&&e.code===409)save(requestKey+'.'+op,null);if(sid===session.current)failure(e)}
   finally{current.current=false;setBusy(false)}
  }
  return {cancelling,owned:!!read(proof(queue.round,queue.sel)),queue,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded:ready.current,clearNotice:()=>say('')}

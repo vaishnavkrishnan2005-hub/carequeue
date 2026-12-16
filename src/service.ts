@@ -1,9 +1,9 @@
 // CareQueue prototype. A single optimistic transaction serializes all room changes.
 // This module runs only on the queue service. No credentials are built into Pages.
-import {initial,update} from './queue.ts'
+import {initial,update,slots,schedule,midnight,minute} from './queue.ts'
 type Role='guest'|'staff'|'doctor'|'counter'
 import {control,doctorKeys,sync,link,canBook,changeMode,last,cap,type Doc} from './hub.ts'
-export const fresh=():Doc=>({q:initial(),pending:[],tickets:{},ops:{},devices:{},burst:[]})
+export const fresh=(now?:number):Doc=>({schema:3,q:now===undefined?initial():schedule(initial(),now),pending:[],tickets:{},ops:{},devices:{},burst:[]})
 const origin='https://vaishnavkrishnan2005-hub.github.io'
 const headers={'Cache-Control':'private, no-store','Access-Control-Allow-Origin':origin,'Vary':'Origin','X-Content-Type-Options':'nosniff'}
 const reply=(body:any,status=200)=>Response.json(body,{status,headers})
@@ -21,9 +21,9 @@ async function identify(key:unknown,env:any):Promise<Role|null>{
  if(env.COUNTER_HASH===hash)return 'counter'
  return null
 }
-function issue(d:Doc,room:number,key:string,source:string){
+function issue(d:Doc,room:number,key:string,source:string,preferred=0,slot=preferred){
  const before=d.q.lines[room].list.length
- d.q=update(d.q,'issue',room,source)
+ d.q=update(d.q,'issue',room,source,preferred,slot)
  d.tickets[key]=d.q.lines[room].list.length===before?'full':d.q.sel
 }
 function remember(d:Doc,key:string,now:number){
@@ -48,12 +48,12 @@ function mature(d:Doc,now:number){
  const before=d.pending.length
  d.pending=d.pending.filter(p=>{
   if(p.due>now)return true
-  issue(d,p.room,p.key,p.walk?'walk-in':'online')
+  issue(d,p.room,p.key,p.walk?'walk-in':'online',p.preferred,p.slot)
   return false
  })
  return changed||before!==d.pending.length
 }
-const actions=['next','miss','repeat','recall','halt','unhalt','return','duration','auto','pause','resume','tick','priority','move','reset','mode']
+const actions=['share','next','miss','repeat','recall','halt','unhalt','return','duration','auto','pause','resume','tick','priority','move','reset','mode']
 
 const validKey=(key:any)=>typeof key==='string'&&/^[A-Za-z0-9-]{16,64}$/.test(key)
 export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
@@ -68,7 +68,21 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  }
  if(board)return err('Use firmware v2. Doctor boards connect locally.',403)
  if(op==='login'&&!staff)return err('Check the staff code.',403)
- if(op==='cancel'){
+ if(op==='arrive'||op==='late'){
+  const t=value?.token
+  if(b.round!==q.round||!validKey(id)||typeof t!=='string'||(!staff&&d.tickets[key]!==t))return err('Use your booking device.',403)
+  if(!l.session||q.mode!=='desk'||(l.list.indexOf(t)<1&&!l.missed.includes(t)))return err('Check your current status.')
+  const p=l.session.places[t]
+  if(!p)return err('Token unavailable.')
+  if(op==='late'){
+   if(p.arrived||p.tries>=2||![5,10,15,30].includes(value.minutes))return err('Check your arrival time.')
+   p.eta=now+value.minutes*minute;p.tries++
+  }else{
+   p.arrived=true;p.eta=0
+   if(l.missed.includes(t))d.q=update(q,'return',r,t)
+  }
+  d.q.version++;mark()
+ }else if(op==='cancel'){
   if(b.round!==q.round||typeof value!=='string'||!(/^[ABC][0-9]{3}$/).test(value))return err('Check this booking.')
   if(!staff&&(!validKey(id)||d.tickets[key]!==value))return err('Use the browser that booked this token.',403)
   if(l.list.indexOf(value)<=0&&!l.missed.includes(value))return err('Only waiting or missed tokens can be cancelled.')
@@ -92,7 +106,17 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     if(b.epoch!==q.epoch||q.mode!=='desk')return err('This controller is inactive.')
 
    }
-   if(last(q,r)>=999)return err('Room full. Contact staff.')
+   if(op==='book'&&l.session){
+    if(now<midnight(now)+480*minute)return err('Online booking opens at 8:00 AM IST.')
+    if(midnight(now)!==l.session.day)return err('Waiting for staff to start the new day.')
+    if(q.mode==='desk'){
+     const open=slots(l,r)
+     const held=d.pending.filter(p=>p.room===r&&!p.walk)
+     if(held.length>=open.length)return err('No online times available today.')
+     if(value!=null&&(!Number.isSafeInteger(value)||value<=now||!open.some(x=>x.at===value)||held.some(p=>p.slot===value)))return err('Time unavailable. Select another slot.')
+    }else if(value!=null)return err('Preferred times require automatic control.')
+   }
+   if(l.session&&q.mode==='desk'?op==='issue'&&!slots(l,r,true).length:last(q,r)>=999)return err('Room full. Contact staff.')
    if(op==='issue'&&control(d,now).counter){
     // A desk walk-in is also a booking. Keep it separate from physical
     // tickets and ahead of online bookings in the same open window.
@@ -112,7 +136,8 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     d.burst.push(now)
     // No booking is discarded. A physical walk-in is confirmed first.
     d.serial=(d.serial||0)+1
-    d.pending.push({key,room:r,due:now+1000,order:d.serial})
+    const slot=l.session&&q.mode==='desk'?(value||slots(l,r).find(x=>!d.pending.some(p=>p.room===r&&p.slot===x.at))?.at):undefined
+    d.pending.push({key,room:r,due:now+1000,order:d.serial,slot,preferred:value||undefined})
    }else issue(d,r,key,'walk-in')
    mark()
   }
@@ -138,8 +163,10 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     if(op==='halt'&&d.deskCommands?.[r]){delete d.deskCommands[r];mark()}
     if(op!=='halt'&&b.changes!==l.changes)return err('This room changed. Check the current token and try again.')
     if(l.halted&&!['unhalt','reset'].includes(op))return err('Queue halted. Resume first.')
+    if(op==='move'&&r<2&&l.session?.places[value]?.fixed)return err('Cancel the preferred time before transferring.')
     if(op==='move'&&r<2&&q.lines[1-r].halted)return err('Destination halted.')
-    if(['miss','repeat','next'].includes(op)&&(!l.list.length||l.delay))return err('No active consultation.')
+    if(op==='share'&&(!l.session||!Number.isInteger(value)||value<10||value>90||value%10||d.pending.some(x=>x.room===r)))return err('Choose 10–90% after pending bookings finish.')
+    if(['miss','repeat','next'].includes(op)&&((!l.list[0]&&!(op==='next'&&l.session))||l.delay))return err('No active consultation.')
     if(op==='unhalt'&&!l.halted)return err('Already running.')
     if(op==='halt'&&l.halted)return err('Already halted.')
     if(['priority','move'].includes(op)&&(l.list.indexOf(value)<=0||op==='move'&&r>1))return err('Check the selected token.')
@@ -162,6 +189,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     }
    }
    if(op!=='mode')d.q=update(q,op,r,value)
+   if(op==='reset'&&q.lines[0].session)schedule(d.q,now,q.lines.map(l=>l.session!.share))
    remember(d,key,now)
    mark()
   }
@@ -191,16 +219,20 @@ export async function handle(req:Request,env:any,clock=Date.now){
  const db=env.DB
  for(let attempt=0;attempt<12;attempt++){
   const row=await db.prepare('SELECT revision,doc FROM queues WHERE id=1').first()
-  const d:Doc=row?JSON.parse(row.doc):fresh()
   const now=clock()
-  // Archive the known public prototype fixture once. Never reset an
-  // active controller, a pending booking or a newer session on page load.
-  let dirty=false
-  if(d.q.version===36&&d.q.round===4&&d.q.epoch===10&&d.q.mode==='desk'&&!d.pending.length&&
-     d.q.lines.map(l=>l.list.join()).join('|')==='A012,A013,A014,A015,A016,A017,A018,A019|B008,B009,B010|C004,C005,C006,C007,C008'){
-   const archive=d.q
-   Object.assign(d,fresh(),{q:update(archive,'reset'),archive})
-   dirty=true
+  const d:Doc=row?JSON.parse(row.doc):fresh(now)
+  let dirty=!row
+  if(d.q.mode==='desk'&&d.q.lines[0].session&&midnight(now)>d.q.lines[0].session.day&&
+    !d.pending.length&&!Object.keys(d.deskCommands||{}).length&&d.q.lines.every(l=>!l.list.some(Boolean)&&!l.missed.length&&!l.halted)){
+   const q=schedule(update(d.q,'reset'),now,d.q.lines.map(l=>l.session!.share))
+   Object.assign(d,fresh(),{q,devices:d.devices});dirty=true
+  }
+  if(!d.schema&&d.q.mode==='desk'){
+   schedule(d.q,now);d.schema=3;d.q.version++;dirty=true
+  }
+  for(const l of d.q.lines)if(l.session){
+   l.session.now=now
+   if(d.q.mode==='desk'&&!l.list.length)l.list=['']
   }
   dirty=mature(d,now)||dirty
   let result:Response

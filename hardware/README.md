@@ -75,7 +75,7 @@ Select **Resume automatic control**. If a master claimed the queue, the desk wai
 
 Use simulated tokens only. Select Start new day when nobody else is using the shared demo.
 
-1. Confirm all rooms are empty. Connect the master and Room 04 doctor unit. Issue two walk-ins and check A001 and A002. Confirm a one-second wait for desk commands in Room 04. Press Next at the desk and immediately on the board. Check for only one advance. Start a new day and issue two more tokens before step 2.
+1. Confirm all rooms are empty. Connect the master and Room 04 doctor unit. Issue A001 as a walk-in, book A002 online and confirm arrival. Press Next to begin consultation. Confirm a one-second wait for desk commands in Room 04. Press Next at the desk and immediately on the board. Check for only one advance. Repeat that setup with a new day before step 2.
 2. Press Repeat in 04. A001 should be called again. Press Absent, then Recall. A002 should stay current with A001 next. Press Next and verify A001 comes back. Rooms 05 and 06 should stay unchanged.
 3. Press Halt, verify StoP on the matrix and check the patient estimate is suspended. Release, then hold Halt for about two seconds to resume.
 4. Close the GPIO27 bench contact. With the counter enabled, confirm an online booking for 04 and press its walk-in button within one second. If the walk-in reaches the service before the online order matures it receives the lower number. Check the slip and the web service order. Open the contact and verify that the button issues no token and prints nothing.

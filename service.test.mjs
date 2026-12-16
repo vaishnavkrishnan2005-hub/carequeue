@@ -5,12 +5,12 @@ import {DatabaseSync} from 'node:sqlite'
 import {fresh,handle} from './src/service.ts'
 import {estimate} from './src/queue.ts'
 const sha=k=>createHash('sha256').update(k).digest('hex')
-function setup(seed=true){
+function setup(seed=true,start=100000){
  const sqlite=new DatabaseSync(':memory:')
  sqlite.exec('CREATE TABLE queues(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL,doc TEXT NOT NULL)')
- if(seed){
+ if(seed!==null){
   const d=fresh()
-  d.q.lines.forEach((l,r)=>l.list=Array.from({length:[7,3,5][r]},(_,i)=>'ABC'[r]+String([12,8,4][r]+i).padStart(3,'0')))
+  if(seed)d.q.lines.forEach((l,r)=>l.list=Array.from({length:[7,3,5][r]},(_,i)=>'ABC'[r]+String([12,8,4][r]+i).padStart(3,'0')))
   sqlite.prepare('INSERT INTO queues VALUES(1,1,?)').run(JSON.stringify(d))
  }
  const env={STAFF_HASH:sha('staff'),DOCTOR_HASH:sha('doctor'),COUNTER_HASH:sha('counter'),DB:{
@@ -19,7 +19,7 @@ function setup(seed=true){
     return {first:async()=>st.get(),bind:(...p)=>({run:async()=>({meta:st.run(...p)})})}
    }
  }}
- let now=100000
+ let now=start
  const call=async(key='',op='state',params={},status=200)=>{
   const body={key,op,round:0,epoch:0,changes:0,id:randomUUID(),...params}
   const res=await handle(new Request('https://demo.invalid/api/queue',{method:'POST',body:JSON.stringify(body),headers:{Origin:'https://vaishnavkrishnan2005-hub.github.io'}}),env,()=>now)
@@ -344,4 +344,75 @@ test('immediate web halt preempts a pending next, and hardware walk-in gets firs
  assert.equal((await call('staff','issue',desk)).ticket,'A020')
  assert.equal((await call('','book',web)).ticket,'A021')
  assert.equal((await call()).queue.lines[0].list[0],'A012')
+})
+
+const openAt=Date.parse('2026-12-16T08:00:00+05:30')
+const min=60000
+test('IST booking gate, first walk-in slot, independent start and actual start delay',async()=>{
+ const {call,tick}=setup(null,openAt-1000)
+ await call('','book',{},409)
+ tick(1000)
+ const id=randomUUID()
+ await call('','book',{id})
+ const desk=await call('staff','issue')
+ assert.equal(desk.ticket,'A001')
+ tick(1010)
+ const web=await call('','book',{id})
+ assert.equal(web.ticket,'A002')
+ const l=web.queue.lines[0]
+ assert.equal(l.list[0],'')
+ assert.equal(l.call,0)
+ assert.equal(estimate(l,'A002').wait,65)
+ await call('','arrive',{value:{token:'A002'}},403)
+ await call('','arrive',{id,value:{token:'A002'}})
+ tick(70*min)
+ const start=await call('staff','next')
+ assert.equal(start.queue.lines[0].list[0],'A001')
+ assert.equal(start.queue.lines[1].session.started,0)
+ assert.equal(start.queue.visits.length,0)
+ assert.equal(start.queue.lines[0].call,1)
+ assert.equal(estimate(start.queue.lines[0],'A002').wait,5)
+ const next=await call('staff','next',{changes:1})
+ assert.equal(next.queue.lines[0].list[0],'A002')
+ assert.equal(next.queue.lines[0].call,2)
+})
+test('reserved preferred slot cannot be taken twice, flexible arrivals fill earlier gaps',async()=>{
+ const {call,tick}=setup(null,openAt)
+ const value=openAt+75*min,id=randomUUID(),second=randomUUID()
+ await call('','book',{value,id})
+ await call('','book',{value},409)
+ await call('','book',{id:second})
+ tick(1100)
+ assert.equal((await call('','book',{id})).ticket,'A004')
+ assert.equal((await call('','book',{id:second})).ticket,'A002')
+ await call('','book',{value},409)
+ await call('','arrive',{id,value:{token:'A004'}})
+ tick(60*min)
+ const st=await call('staff','next')
+ assert.deepEqual(st.queue.lines[0].missed,['A002'])
+ assert.equal(st.queue.lines[0].list[0],'')
+ tick(15*min)
+ assert.equal((await call('staff','next',{changes:1})).queue.lines[0].list[0],'A004')
+ const back=await call('','arrive',{id:second,value:{token:'A002'}})
+ assert.deepEqual(back.queue.lines[0].list,['A004','A002'])
+})
+test('adjustable split, late hold, arrival, cancellation and start from ESP32',async()=>{
+ const {call,tick}=setup(null,openAt)
+ await call('staff','share',{value:30})
+ assert.equal((await call('staff','issue')).ticket,'A001')
+ assert.equal((await call('staff','issue')).ticket,'A004')
+ const id=randomUUID(),other=randomUUID()
+ await call('','book',{id});await call('','book',{id:other});tick(1100)
+ await call('','cancel',{id:other,value:'A003'})
+ tick(60*min)
+ await call('','late',{id,value:{token:'A002',minutes:30}})
+ const sync=(epoch,commands=[])=>call('counter','sync',{...packet,epoch,autoV1:true,commands})
+ const board=await sync(0)
+ assert.deepEqual(board.rooms[0].list,[])
+ const first=await sync(1,[[0,'next',board.rooms[0].changes,'d'.repeat(24)]])
+ assert.equal(first.rooms[0].list[0],'A001')
+ const step=await sync(1,[[0,'next',first.rooms[0].changes,'e'.repeat(24)]])
+ assert.deepEqual(step.rooms[0].list,['A004','A002'])
+ const arrived=await call('','arrive',{id,value:{token:'A002'}})
+ assert.ok(arrived.queue.lines[0].session.places.A002.arrived)
 })

@@ -4,7 +4,7 @@ import React,{useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LockKeyhole,LogOut,UserRound,Stethoscope,RotateCcw,MapPin,Clock3,Radio,Ticket,UsersRound,Calculator,Minus,Plus,Check,X,BellRing,FlaskConical,Hospital,Timer,Grid3x3,Monitor,ChartColumn,Volume2,QrCode,Delete,Printer,Pause,Play,Languages,ChevronDown} from 'lucide-react'
 import {useQueue} from './local'
-import {rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
+import {minute,midnight,slots,expected,clock,rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
 import QR from 'qrcode-generator'
 import jsQR from 'jsqr'
 const routes=['patient','staff','kiosk','display','admin']
@@ -104,21 +104,21 @@ function Progress({l,id}:any){
  const order=[...l.done.slice(-Math.max(0,7-l.list.length)),...l.list].slice(-999)
  const items=l.list.length>=7?l.list:order
  return <section className="card timeline"><div className="timeline-heading"><h2>Queue progress</h2></div>
- <div className="track">{items.map((x:string,i:number)=><div className={x===l.list[0]?'now':x===id?'you':''} key={x}><b>{x}</b><small>{l.done.includes(x)?'Done':x===l.list[0]?l.halted?'Halted':l.delay?'Paused':'Serving':x===id?'Tracked':'Waiting'}</small></div>)}</div>
+ <div className="track">{items.filter(Boolean).map((x:string,i:number)=><div className={x===l.list[0]?'now':x===id?'you':''} key={x}><b>{x}</b><small>{l.done.includes(x)?'Done':x===l.list[0]?l.halted?'Halted':l.delay?'Paused':'Serving':x===id?'Tracked':'Waiting'}</small></div>)}</div>
  {l.missed.includes(id)&&<p className="tracking">{id} is on the missed list. Staff can restore it.</p>}
  <details><summary><Calculator/> How it’s calculated <ChevronDown/></summary>
  {e.status==='halted'?<p>Estimates resume when the doctor restarts the queue.</p>:e.status==='missed'?<p>There is no estimate until the token rejoins.</p>:e.status==='done'?<p>Completed consultations have no waiting time.</p>:<><p>Count everyone ahead in service order, including the current patient. Subtract time already spent on the current visit, then add the remaining break.</p>
- <h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>
+  {l.session&&!l.session.started||l.session?.places[id]?.fixed?<p>Estimates include the scheduled start, reserved slots and any preferred time. The doctor’s first call sets the actual start.</p>:<h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>}
  <p>{l.automatic?'The mean of the last five consultation lengths is rounded to the nearest minute.':'Staff set the average consultation time.'} The simulation clock advances with staff actions. Actual visits can take longer.</p></>}
  </details></section>
 }
 function Board({s,g,stale}:any){
  return <div className="board">{s.lines.map((l:Line,i:number)=><section className="card panel" key={i}>
- <h2>{clinics[i]} · Room {rooms[i]}</h2>
- <div className="row"><div><small>{l.halted?'Halted':l.delay?'Break':labels[g][0]}</small><strong key={l.list[0]}>{l.delay?l.delay+' min':l.list[0]||'—'}</strong></div><div><small>Next</small><strong>{l.list[1]||'—'}</strong></div></div>
- <p>{Math.max(0,l.list.length-1)} waiting · {l.halted?'Calls paused':estimate({...l,list:[...l.list,'new']},'new').wait+' min for a new arrival'}</p>
- <span className={'load '+(l.list.length>5?'high':l.list.length>3?'mid':'')}>{!l.list.length?'Empty':l.list.length>5?'Busy':l.list.length>3?'Moderate':'Quiet'}</span>
- <button className="soft" disabled={stale||!l.list.length||l.halted||!!l.delay} onClick={()=>speak(l.list[0].split('').join(' ')+'. '+summary(l,l.list[0],i,g).msg,g,sequence(l,l.list[0],i))}><Volume2/>{g===1?"അറിയിക്കുക":"Announce"}</button></section>)}</div>
+ <h2>{clinics[i]} · Room {rooms[i]}<small className="session-label">{l.session&&!l.session.started?'Consultation not started':'Consultation started'}</small></h2>
+ <div className="row"><div><small>{l.halted?'Halted':l.delay?'Break':l.session&&!l.session.started?'Standby':labels[g][0]}</small><strong key={l.list[0]}>{l.delay?l.delay+' min':l.list[0]||(l.session&&!l.session.started?'ABC'[i]+'000':'—')}</strong></div><div><small>Next</small><strong>{l.list[1]||'—'}</strong></div></div>
+ <p>{Math.max(0,l.list.length-1)} waiting · {l.halted?'Calls paused':l.session&&!l.session.started?'Awaiting doctor':estimate({...l,list:[...l.list,'new']},'new').wait+' min for a new arrival'}</p>
+ <span className={'load '+(l.list.filter(Boolean).length>5?'high':l.list.length>3?'mid':'')}>{!l.list.some(Boolean)?'Empty':l.list.filter(Boolean).length>5?'Busy':l.list.length>3?'Moderate':'Quiet'}</span>
+ <button className="soft" disabled={stale||!l.list[0]||l.halted||!!l.delay} onClick={()=>speak(l.list[0].split('').join(' ')+'. '+summary(l,l.list[0],i,g).msg,g,sequence(l,l.list[0],i))}><Volume2/>{g===1?"അറിയിക്കുക":"Announce"}</button></section>)}</div>
 }
 function Insights({s}:any){
  const vs=s.visits,n=vs.length
@@ -128,7 +128,7 @@ function Insights({s}:any){
  return <><div className="metrics">{[['Visits completed',n],['Average wait',mean((v:any)=>v.wait)],['Average visit',mean((v:any)=>v.duration)],['Missed / restored',total('skips')+' / '+total('returns')],['Mean absolute error',mean((v:any)=>Math.abs(v.wait-v.predicted))],['Feedback',scores.length?(scores.reduce((a,b)=>a+b)/scores.length).toFixed(1)+' / 5':'—']].map(([label,value],i)=><Card key={i} {...{label,value,i}}/>)}</div>
  <div className="card panel"><h2>Predicted and simulated waits</h2><p>Minutes from issue or demo start to the call, including any delays. Each room advances independently. Time away on the missed list is excluded.</p>
  {n?<table><thead><tr><th>Token</th><th>Predicted</th><th>Waited</th><th>Visit</th></tr></thead><tbody>{vs.slice().reverse().map((v:any)=><tr key={v.id}><td>{v.id}</td><td>{v.predicted}</td><td>{v.wait}</td><td>{v.duration}</td></tr>)}</tbody></table>:<p>Complete a consultation in Staff to see the first result.</p>}</div>
- <div className="card panel"><h2>Current room demand</h2>{s.lines.map((l:Line,i:number)=><div className="bar" key={i}>Room {rooms[i]}<progress max={Math.max(8,...s.lines.map((x:Line)=>x.list.length))} value={l.list.length}/>{l.list.length} active</div>)}</div></>
+ <div className="card panel"><h2>Current room demand</h2>{s.lines.map((l:Line,i:number)=><div className="bar" key={i}>Room {rooms[i]}<progress max={Math.max(8,...s.lines.map((x:Line)=>x.list.length))} value={l.list.filter(Boolean).length}/>{l.list.filter(Boolean).length} active</div>)}</div></>
 }
 function App(){
  const {owned,cancelling,queue:s,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded,clearNotice}=useQueue()
@@ -136,12 +136,16 @@ function App(){
  const hardware=s.mode==='hardware',offline=connection!=='online',locked=hardware||offline||busy
  const [isolated,isolate]=useState(false)
  const stale=offline||hardware&&!['live','handover'].includes(hub.link)
- const bookingPaused=offline||!hub.booking||pendingBook
+ const [pref,P]=useState(0),[late,L]=useState('')
+ const session=s.lines[booking].session
+ const closed=session&&(session.now<session.day+480*minute||midnight(session.now)!==session.day)
+ const bookingPaused=offline||!hub.booking||pendingBook||!!closed
  const bookLabel=['Book token','ടോക്കൺ എടുക്കുക','टोकन बुक करें']
  const bookLine=s.lines[booking]
- const bookWait=estimate({...bookLine,list:[...bookLine.list,'new']},'new').wait
+ const choices=hardware?[]:slots(bookLine,booking).filter(x=>x.at>(session?.now||0))
+ const unavailable=pref>0&&!choices.some(x=>x.at===pref)
  const [resetKey,resetK]=useState(0)
- const [route,V]=useState(initialRoute),[g,G]=useState(()=>{try{return [1,2].find(n=>n===Number(localStorage.getItem("carequeue-lang")))||0}catch{return 0}}),[r,R]=useState(0),[delay,D]=useState(10),[duration,U]=useState(''),[sound,S]=useState(false),[slip,T]=useState(''),[note,N]=useState('')
+ const [route,V]=useState(initialRoute),[g,G]=useState(()=>{try{return [1,2].find(n=>n===Number(localStorage.getItem("carequeue-lang")))||0}catch{return 0}}),[r,R]=useState(0),[delay,D]=useState(10),[duration,U]=useState(''),[sound,S]=useState(true),[slip,T]=useState(''),[note,N]=useState('')
  const doctor=!!hub.control?.rooms[r],counterActive=!!hub.control?.counter
  const view=staff&&route!==1&&route!==4?1:route
  useEffect(()=>{if(staff&&route!==view){history.replaceState(null,'','#staff');V(1)}},[staff,route,view])
@@ -170,6 +174,19 @@ function App(){
  const hubLabel=offline?'Cloud unreachable':hub.link==='offline'?'ESP32 unreachable':hub.link==='waiting'?'Waiting for ESP32':hub.link==='syncing'?'Syncing local queue':hub.handover?'Returning control':'Cloud connected'
  const dialog=useRef<HTMLDialogElement>(null)
  const id=s.sel,room=Math.max(0,where(s,id)),a=s.lines[room],l=s.lines[r],e=estimate(a,id),info=summary(a,id,room,g)
+ const ap=a.session,place=ap?.places[id],when=expected(a,id),arrival=when-15*minute
+ const canCheck=!!(owned&&place&&!place.arrived&&!hardware&&(a.list.indexOf(id)>0||a.missed.includes(id)))
+ const due=canCheck&&!!ap&&ap.now>=arrival&&ap.now>=place!.eta
+ const prompt=useRef<HTMLDivElement>(null)
+ const notified=useRef('')
+ useEffect(()=>{
+  if(!due||view!==0||busy||stale||dialog.current?.open)return
+  const event=s.round+id+':'+place?.tries
+  if(notified.current===event)return
+  notified.current=event
+  prompt.current?.scrollIntoView({behavior:'smooth',block:'center'})
+  navigator.vibrate?.([140,70,140])
+ },[due,view,id,busy,stale,place?.tries,s.version,ap?.now])
  const current=l.list[0],live=!!current&&!l.delay&&!l.halted,m=slider??avg(l)
  const restricted=view===1||view===4
  const previousRound=useRef(s.round)
@@ -179,11 +196,11 @@ function App(){
  useEffect(()=>{C('');setSlider(null)},[view,staff])
  useEffect(()=>{if(!staff&&restricted)dialog.current?.close()},[staff,view])
  async function issue(online:boolean){
-  const token=await change(online?'book':'issue',online?booking:r)
+  const token=await change(online?'book':'issue',online?booking:r,online&&pref?pref:null)
   if(token==='pending')dialog.current?.close();else if(typeof token==='string')show(token)
  }
  const action=(type:string,val?:any)=>change(type,r,val)
- const show=(x:string)=>{isolate(false);if(x==='switch'||x==='recover')clearNotice();if(x==='book'){B(room);clearNotice()}if(x!=='reset')sessionStorage.removeItem('cq-last');T(x);dialog.current?.showModal()}
+ const show=(x:string)=>{isolate(false);if(x==='switch'||x==='recover')clearNotice();if(x==='book'){B(room);P(0);clearNotice()}if(x!=='reset')sessionStorage.removeItem('cq-last');T(x);dialog.current?.showModal()}
  const go=(n:number)=>{clearNotice();location.hash=routes[n];V(n);N('');window.scrollTo(0,0)}
  useEffect(()=>{const h=()=>V(initialRoute());window.addEventListener('hashchange',h);window.speechSynthesis?.getVoices();return()=>window.removeEventListener('hashchange',h)},[])
  useEffect(()=>{silence()},[g,view])
@@ -192,10 +209,10 @@ function App(){
  const old=prev.current;prev.current=s
  if(stale||!sound||old.version===s.version||old.round!==s.round)return
  if(view===3&&s.lines.some((line,i)=>line.halted&&!old.lines[i].halted))silence()
- if(view===3)s.lines.forEach((q,i)=>{if(q.list[0]&&!q.delay&&!q.halted&&(q.call!==old.lines[i].call||q.list[0]!==old.lines[i].list[0]||old.lines[i].delay))speak(q.list[0].split('').join(' ')+'. '+summary(q,q.list[0],i,g).msg,g,sequence(q,q.list[0],i))})
+ if(view===3||staff&&(view===1||view===4))s.lines.forEach((q,i)=>{if(q.list[0]&&!q.delay&&!q.halted&&(q.call!==old.lines[i].call||q.list[0]!==old.lines[i].list[0]||old.lines[i].delay))speak(q.list[0].split('').join(' ')+'. '+summary(q,q.list[0],i,g).msg,g,sequence(q,q.list[0],i))})
  if(view===0&&id&&id===old.sel&&(e.ahead<=3||e.status==='missed'||e.status==='halted'||old.lines[where(old,id)]?.halted)){
  if(where(old,id)<0)return;const before=estimate(old.lines[where(old,id)],id)
- if(e.status!==before.status||e.ahead!==before.ahead){speak(info.voice,g,info.ml);navigator.vibrate?.(180)}
+ if(e.status!==before.status||e.ahead!==before.ahead||e.status==='serving'&&a.call!==old.lines[where(old,id)].call){speak(info.voice,g,info.ml);navigator.vibrate?.(180)}
  }
  },[s.version])
  const select=<select aria-label="Tracked token" value={id} onChange={ev=>action('select',ev.target.value)}><option disabled value="">{['Track existing token','ടോക്കൺ പരിശോധിക്കുക','टोकन देखें'][g]}</option>{s.lines.flatMap(all).sort().map(x=><option key={x}>{x}</option>)}</select>
@@ -214,7 +231,7 @@ function App(){
  {loaded&&view===0&&<><button className="primary" disabled={bookingPaused} onClick={()=>show('book')}><Plus/>{bookLabel[g]}</button>{s.lines.some(l=>all(l).length>0)&&select}{id&&<button className="soft" onClick={()=>show(id)}><QrCode/>Token</button>}</>}
  {view===1&&staff&&<><select aria-label="Staff room" value={r} onChange={ev=>{R(+ev.target.value);setSlider(null);U('');N('')}}>{rooms.map((x,i)=><option value={i} key={x}>{clinics[i]} · {x}</option>)}</select><button className="primary" disabled={locked||s.lines.flatMap(all).includes('ABC'[r]+'999')} onClick={()=>issue(false)}><Plus/>Issue token</button><button className="soft" disabled={locked} onClick={()=>show('reset')}><RotateCcw/>Start new day</button></>}
  {[0,2,3].includes(view)&&<select aria-label="Language" value={g} onChange={ev=>{G(+ev.target.value);try{localStorage.setItem("carequeue-lang",ev.target.value)}catch{}}}>{langNames.map((x,i)=><option key={x} value={i}>{x}</option>)}</select>}
- {loaded&&(view===3||view===0&&id)&&alerts}</div></div>
+ {loaded&&(view===3||staff||view===0&&id)&&alerts}</div></div>
  {restored&&!paused&&!pendingBook&&<aside className="notice restored" role="status">{restricted?'Queue synced. Online booking is open.':['Live updates and online booking are back.','ക്യൂ വിവരങ്ങൾ പുതുക്കി. ഓൺലൈൻ ബുക്കിങ് വീണ്ടും ലഭ്യമാണ്.','लाइव अपडेट और ऑनलाइन बुकिंग फिर से शुरू हो गए हैं।'][g]}</aside>}
  {offline&&<aside className="notice" role="status">{connection==='connecting'?'Connecting to the shared queue…':restricted?'Cloud unreachable. Desk actions are locked. If hardware was active, check the ESP32’s local monitor.':patientNotice}</aside>}
  {!offline&&!restricted&&(!hub.booking||pendingBook)&&<aside className="notice" role="status" lang={langs[g]}>{pendingBook?pendingNotice:patientNotice}</aside>}
@@ -226,16 +243,30 @@ function App(){
  <label>Staff code<input autoComplete="current-password" type="password" value={code} required onChange={ev=>C(ev.target.value)} /></label>
  <div className="row"><button className="primary" type="submit" disabled={busy||!code.trim()}>Sign in</button><button className="soft" type="button" onClick={()=>go(0)}>Back to patient</button></div></form>}
  {loaded&&view===0&&<>
+ <section className="card panel hours"><div><Clock3/><b>Online booking</b> 8:00 AM IST</div><div><Stethoscope/><b>Consultations</b> From 9:00 AM IST</div>
+ {closed&&<p role="status">{session&&session.now<session.day+480*minute?'Booking opens today at 8:00 AM.':'Waiting for staff to open today’s queue.'}</p>}</section>
  <section className="hero" aria-live="polite" lang={langs[g]}><img src="/waiting-room.svg" alt="" className="scene"/><div className="hero-copy">
  {!id?<><div className="hero-label"><Ticket/>CareQueue</div>
  <div className="callout">{['No token yet','ടോക്കൺ എടുത്തിട്ടില്ല','अभी कोई टोकन नहीं'][g]}</div>
  <p>{['Book a token to see your waiting time. If you already have one, use the kiosk to check it.','കാത്തിരിപ്പ് സമയം അറിയാൻ ടോക്കൺ എടുക്കുക അല്ലെങ്കിൽ നിലവിലുള്ളത് തിരഞ്ഞെടുക്കുക.','प्रतीक्षा समय देखने के लिए टोकन बुक करें या अपना टोकन चुनें।'][g]}</p></>:<>
  <div className="hero-label"><Clock3/>{waiting?info.title:missing||a.halted?id:e.wait+' '+unit[g]}</div>
  {waiting?<div className="big-time">{e.wait}<span>{unit[g]}</span></div>:<div className="callout">{info.title}</div>}
- <p>{info.msg}</p></>}</div></section>
+ <p>{waiting&&ap&&!ap.started?'Consultation not started. Times are estimates until the doctor calls the first patient.':info.msg}</p></>}</div></section>
+ {id&&ap&&place&&(waiting||missing||a.halted)&&<section className="card panel arrival">
+ <div className="spread"><h2>{ap.started?'Consultation started · '+clock(ap.started):'Consultation not started'}</h2><strong>{place.arrived?'Checked in':missing?'Missed turn':place.eta>ap.now?'On the way':'Awaiting check-in'}</strong></div>
+ {!missing&&!a.halted&&<div className="times"><div>Expected consultation<b>{clock(when)}</b></div><div>Recommended arrival<b>{arrival<=ap.now?'Now':clock(arrival)}</b></div></div>}
+ {place.fixed&&!missing&&<p>Preferred time · {clock(place.at)} IST</p>}
+ {canCheck&&<div ref={prompt} className={due?'prompt':''} role="status"><h3>{missing?'Arrived? Rejoin with your original token': ['Have you arrived at the hospital?','ആശുപത്രിയിൽ എത്തിയോ?','क्या आप अस्पताल पहुँच गए हैं?'][g]}</h3>
+ {place.eta>ap.now&&<p>Expected arrival · {clock(place.eta)}. Confirm when you arrive.</p>}
+ <div className="row"><button className="primary" disabled={busy||stale} onClick={async()=>{if(await change('arrive',room,{token:id}))L('')}}><Check/>{['Yes, I’ve arrived','എത്തി','हाँ, पहुँच गया'][g]}</button>
+ {!missing&&place.tries<2&&<button className="soft" onClick={()=>L(late===id?'':id)}>{['No, I’m on my way','വഴിയിലാണ്','रास्ते में हूँ'][g]}</button>}
+ {cancelButton(id)}</div>
+ {late===id&&!missing&&place.tries<2&&<><p>How much longer will you take to arrive?</p><div className="row">{[5,10,15,30].map(minutes=><button className="soft" key={minutes} disabled={busy||stale} onClick={async()=>{if(await change('late',room,{token:id,minutes}))L('')}}>{minutes} {unit[g]}</button>)}</div></>}
+ <p>{due?'Please confirm now. ':''}If you miss your call, check in here to rejoin. Keep this page open for reminders.</p></div>}
+ </section>}
  {id&&<><div className="metrics">{[a.halted?'Halted':a.delay?'Break':a.list[0]||'—',id,missing?'—':e.ahead].map((value,i)=><Card key={i} label={labels[g][i]} value={value} i={i}/>)}</div>
  <div className="row place"><Hospital/>{clinics[room]} · Room {rooms[room]}<button className="soft" disabled={stale} onClick={()=>speak(info.voice,g,info.ml)}><Volume2/>{['Read aloud','കേൾക്കുക','सुनें'][g]}</button>
- {owned&&(a.list.indexOf(id)>0||missing)&&cancelButton(id)}</div>
+ {owned&&!canCheck&&(a.list.indexOf(id)>0||missing)&&cancelButton(id)}</div>
  {e.status==='done'&&<section className="card panel"><h2>How was your visit?</h2><div className="row">{[1,2,3,4,5].map(n=><button className="soft" key={n} aria-pressed={s.ratings[id]===n} onClick={()=>change('rate',room,n)}>{n} ★</button>)}</div>{s.ratings[id]&&<p>Thank you. Your rating is included in Insights.</p>}</section>}
  <Progress l={a} id={id}/></>}</>}
  {view===1&&staff&&<>
@@ -250,9 +281,12 @@ function App(){
  <span>Room {rooms[r]}</span></div></section>
  {busy&&!offline&&!hardware&&!l.halted&&<button className="soft emergency" onClick={()=>action('halt')}>Emergency halt · Room {rooms[r]}</button>}
  <fieldset disabled={locked} className="desk">
-  <div className="staff-controls"><section className="call-panel">
- <div className="current-row"><div><div className="hero-label"><Radio/>{l.halted?'Emergency halt':l.delay?'On break':'Now serving'}</div><strong>{l.delay?l.delay+' min':current||'Idle'}</strong></div><div className="up-next">Next up<b>{l.list[1]||'—'}</b></div></div>
- <button className="call-button" disabled={l.halted||!current} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':l.delay?'Resume queue':!current?'No active tokens':l.list.length===1?'Finish queue':'Call next token'}</button>
+  {l.session&&<section className="card panel reservation"><div className="spread"><h2>{l.session.started?'Consultation started · '+clock(l.session.started):'Consultation not started'}</h2>
+ <label>Walk-in share <select value={l.session.share} onChange={ev=>action('share',Number(ev.target.value))}>{[10,20,30,40,50,60,70,80,90].map(x=><option key={x} value={x}>{x}% walk-in · {100-x}% online</option>)}</select></label></div>
+ <p>Room {rooms[r]} · The first slot is reserved for walk-ins. Changes affect only unbooked slots. Next calls the first eligible patient. Empty slots are skipped.</p></section>}
+ <div className="staff-controls"><section className="call-panel">
+ <div className="current-row"><div><div className="hero-label"><Radio/>{l.halted?'Emergency halt':l.delay?'On break':l.session&&!l.session.started?'Awaiting doctor':'Now serving'}</div><strong>{l.delay?l.delay+' min':current||(l.session&&!l.session.started?'ABC'[r]+'000':'Idle')}</strong></div><div className="up-next">Next up<b>{l.list[1]||'—'}</b></div></div>
+ <button className="call-button" disabled={l.halted||!current&&!l.session} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':l.delay?'Resume queue':!current?l.session&&!l.session.started?'Start consultation':'Call next token':l.list.length===1?'Finish queue':'Call next token'}</button>
  <div className="row sub"><button disabled={!live} onClick={()=>{action('miss');U('')}}>Mark absent</button><button disabled={!live} onClick={async()=>{if(await action('repeat'))N('Repeat sent for '+current)}}>Repeat</button><button disabled={!current||l.halted} onClick={()=>action('tick')}>+1 min</button></div></section>
  <section className="card duration"><h2><Timer/>Average consultation</h2>
  <div className="stepper"><button aria-label="Decrease average" disabled={l.halted||m<=1} onClick={()=>action('duration',m-1)}><Minus/></button><output>{m} <span>min</span></output><button disabled={l.halted||m>=30} aria-label="Increase average" onClick={()=>action('duration',m+1)}><Plus/></button></div>
@@ -272,10 +306,10 @@ function App(){
  <section className="card panel"><h2>Missed tokens ({l.missed.length})</h2><p>Returning patients rejoin behind up to two active patients, including the person being seen.</p>
  {l.missed.map(x=><div className="spread line" key={x}><b>{x}</b><div className="row"><button className="soft" disabled={l.halted} onClick={()=>action('recall',x)}>Recall next</button><button className="soft" disabled={l.halted} onClick={()=>action('return',x)}>Rejoin queue</button>{cancelButton(x)}</div></div>)}</section>
  <section className="card panel"><h2>Service order · Room {rooms[r]}</h2><p>Priority moves a token to the next position. Transfers between General Medicine rooms keep the same number. Confirm the patient’s choice first.</p>
- {l.list.map((x,i)=><div className="spread line" key={x}><button onClick={()=>show(x)}><Ticket/>{x}{s.source[x]&&<small className="source">{s.source[x]}</small>}</button><span>{l.halted?'Halted':!i&&!l.delay?'Serving':estimate(l,x).wait+' min'}</span>
- {i>0&&<div className="row">{cancelButton(x)}<button className="soft" disabled={l.halted||i===1} onClick={()=>action('priority',x)}>Priority</button>{r<2&&<button className="soft" disabled={l.halted||s.lines[1-r].halted} onClick={async()=>{if(await action('move',x))N(x+' transferred to Room '+rooms[1-r])}}>Move to {rooms[1-r]} · {estimate({...s.lines[1-r],list:[...s.lines[1-r].list,x]},x).wait} min</button>}</div>}</div>)}</section></fieldset></>}
+ {l.list.map((x,i)=>x&&<div className="spread line" key={x}><button onClick={()=>show(x)}><Ticket/>{x}{s.source[x]&&<small className="source">{s.source[x]}</small>}</button><span>{l.halted?'Halted':!i&&!l.delay?'Serving':estimate(l,x).wait+' min'}</span>
+ {i>0&&<div className="row">{l.session?.places[x]&&!l.session.places[x].arrived?<button className="soft" onClick={()=>action('arrive',{token:x})}>Check in</button>:<small>Present</small>}{cancelButton(x)}<button className="soft" disabled={l.halted||i===1} onClick={()=>action('priority',x)}>Priority</button>{r<2&&<button className="soft" disabled={l.halted||s.lines[1-r].halted} onClick={async()=>{if(await action('move',x))N(x+' transferred to Room '+rooms[1-r])}}>Move to {rooms[1-r]} · {estimate({...s.lines[1-r],list:[...s.lines[1-r].list,x]},x).wait} min</button>}</div>}</div>)}</section></fieldset></>}
  {loaded&&view===2&&<Kiosk key={resetKey} s={s} g={g} stale={stale}/>}
- {loaded&&view===3&&<Board s={s} g={g} stale={stale}/>}
+ {loaded&&view===3&&<><div className="spread sound-guide"><span>New calls play automatically when sound is on. Tap Test sound once if your browser blocks audio.</span><button className="soft" onClick={()=>{S(true);speak(['Announcements on','അറിയിപ്പുകൾ ഓൺ','घोषणा चालू'][g],g,['enabled'])}}><Volume2/>Test sound</button></div><Board s={s} g={g} stale={stale}/></>}
  {view===4&&staff&&<><Insights s={s}/><Board s={s} g={g} stale={stale}/></>}
  </div></main>
  <button id="playing-ml" hidden onClick={silence}><Volume2/> മലയാളം · Stop ⏹</button><footer className="wrap"><span><FlaskConical/>Simulated patients · {stale?'Last known queue':'Live queue'}</span><i/>Smart Hospital Queue Management System</footer>
@@ -285,19 +319,23 @@ function App(){
  {notice&&<p role="alert">{notice}</p>}
  <div className="dialog-actions"><button className="cancel" disabled={busy} onClick={()=>dialog.current?.close()}>{['Keep token','വേണ്ട','टोकन रखें'][staff?0:g]}</button>
  <button className="confirm" disabled={busy||stale||targetRoom<0} onClick={async()=>{if(await change('cancel',targetRoom,target))dialog.current?.close()}}>{cancelLabel}</button></div></>:slip==='book'?<><h2>{['Book a token online','ഓൺലൈൻ ടോക്കൺ','ऑनलाइन टोकन'][g]}</h2>
- <p>{['Choose a room to join the current queue.','ക്യൂവിൽ ചേരാൻ മുറി തിരഞ്ഞെടുക്കുക.','कतार में शामिल होने के लिए कमरा चुनें।'][g]}</p>
- <select aria-label="Booking room" className="booking-room" value={booking} disabled={busy} onChange={ev=>B(+ev.target.value)}>{rooms.map((x,i)=><option key={x} value={i}>{clinics[i]} · {x}</option>)}</select>
- <h3>{bookLine.halted?'Queue halted':waitLabels[g]+' · '+bookWait+' '+unit[g]}</h3>
- <p>{['Walk-ins for this room get the first number if both requests arrive within one second.','ഒരു സെക്കൻഡിനുള്ളിൽ ഒരേ മുറിയിലേക്ക് രണ്ട് അപേക്ഷകൾ വന്നാൽ കൗണ്ടറിന് മുൻഗണന.','एक सेकंड के अंदर इसी कमरे की बुकिंग में काउंटर को प्राथमिकता मिलती है।'][g]}</p>
+ <p>{['Choose a room for today.','ക്യൂവിൽ ചേരാൻ മുറി തിരഞ്ഞെടുക്കുക.','कतार में शामिल होने के लिए कमरा चुनें।'][g]}</p>
+ <select aria-label="Booking room" className="booking-room" value={booking} disabled={busy} onChange={ev=>{B(+ev.target.value);P(0)}}>{rooms.map((x,i)=><option key={x} value={i}>{clinics[i]} · {x}</option>)}</select>
+ {!hardware&&<label className="time-select">Preferred consultation time · IST
+ <select aria-label="Preferred consultation time" className="booking-room" value={pref} disabled={busy} onChange={ev=>P(+ev.target.value)}><option value={0}>No preference · earliest available</option>
+ {unavailable&&<option disabled value={pref}>Time taken · choose again</option>}
+ {choices.map(x=><option value={x.at} key={x.at}>{clock(x.at)} · {x.token}</option>)}</select></label>}
+ <p>{bookLine.session?.started?'Consultation started':'Consultation not started · scheduled for 9:00 AM'}. {session?.share}% of slots are reserved for walk-ins. Times may change if the doctor starts late.</p>
+ <p>{['Please arrive 15 minutes early and check in on this page.','15 മിനിറ്റ് നേരത്തെ എത്തി ഈ പേജിൽ അറിയിക്കുക.','कृपया 15 मिनट पहले आकर इस पेज पर पुष्टि करें।'][g]}</p>
  {bookingPaused&&<p role="status">{pendingBook?pendingNotice:patientNotice}</p>}
  {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button>
- <button className="primary" disabled={busy||bookingPaused} onClick={()=>issue(true)}>{busy?'Booking…':bookLabel[g]}</button></div></>:slip==='recover'&&staff?<><h2>Recover without syncing?</h2>
+ <button className="primary" disabled={busy||bookingPaused||unavailable} onClick={()=>issue(true)}>{busy?'Booking…':bookLabel[g]}</button></div></>:slip==='recover'&&staff?<><h2>Recover without syncing?</h2>
  <p>Use only after the ESP32 has been physically disconnected. Unsynced changes will be lost. Check printed slips manually. The next 128 numbers per room will be skipped to avoid duplicates.</p>
  <label className="auto"><input type="checkbox" checked={isolated} onChange={ev=>isolate(ev.target.checked)}/> I disconnected main and backup power to the ESP32.</label>
  {notice&&<p role="alert">{notice}</p>}
  <div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="confirm" disabled={!isolated||busy||offline||hub.link!=='offline'} onClick={async()=>{if(await action('mode','recover'))dialog.current?.close()}}>Recover</button></div></>:slip==='switch'&&staff?<><h2>{hardware?'Resume automatic control?':'Prepare for an internet outage?'}</h2>
  <p>{hardware?'If a hub has taken control, the desk waits for it to sync and lock. If the hub is offline, this request waits for reconnection.':'Use this only before a planned outage. Wait for the ESP32 to sync before disconnecting. Local controls will continue without internet. Automatic desk fallback will be suspended to prevent conflicting queues.'}</p>
- {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="primary" disabled={busy||offline} onClick={async()=>{if(await action('mode',hardware?'desk':'hardware')){U('');N('');dialog.current?.close()}}}>{hardware?'Resume automatic control':'Enable offline protection'}</button></div></>:slip==='reset'&&staff?<><h2>Start a new day?</h2><p>Clear all tokens, bookings, visits and feedback in every room. Numbering will restart at 001. This cannot be undone.</p>{notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="confirm" disabled={busy||locked} onClick={async()=>{if(!await action('reset'))return;sessionStorage.removeItem('cq-last');R(0);U('');D(10);N('');dialog.current?.close()}}>Start new day</button></div></>:<><div className="slip"><h3>CareQueue · Demo token</h3><strong>{slip}</strong><p>{clinics[where(s,slip)]} · Room {rooms[where(s,slip)]}</p>{where(s,slip)>=0&&<Code id={slip}/>}<p>Type this number at the kiosk or scan the code.</p></div>
+ {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="primary" disabled={busy||offline} onClick={async()=>{if(await action('mode',hardware?'desk':'hardware')){U('');N('');dialog.current?.close()}}}>{hardware?'Resume automatic control':'Enable offline protection'}</button></div></>:slip==='reset'&&staff?<><h2>Start a new day?</h2><p>Clear all tokens, bookings, visits and feedback in every room. Numbering will restart at 001. This cannot be undone.</p>{notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" onClick={()=>dialog.current?.close()}>Cancel</button><button className="confirm" disabled={busy||locked} onClick={async()=>{if(!await action('reset'))return;sessionStorage.removeItem('cq-last');R(0);U('');D(10);N('');dialog.current?.close()}}>Start new day</button></div></>:<><div className="slip"><h3>CareQueue · Demo token</h3><strong>{slip}</strong><p>{clinics[where(s,slip)]} · Room {rooms[where(s,slip)]}</p>{where(s,slip)>=0&&<Code id={slip}/>}{where(s,slip)>=0&&s.lines[where(s,slip)].list.indexOf(slip)>0&&s.lines[where(s,slip)].session&&<p>Expected consultation · {clock(expected(s.lines[where(s,slip)],slip))} IST</p>}<p>Type this number at the kiosk or scan the code.</p></div>
  <div className="row"><button className="soft" onClick={()=>window.print()}><Printer/>Print</button><button className="primary" onClick={()=>{dialog.current?.close();}}>{staff?'Done':'Track token'}</button><button onClick={()=>dialog.current?.close()} aria-label="Close"><X/></button></div></>}
  </section></dialog></>
 }
