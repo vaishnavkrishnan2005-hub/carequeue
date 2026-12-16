@@ -50,7 +50,7 @@ export function useQueue(){
    if(w.round===next.round)say(where(next,w.id)<0?w.id+' cancelled.':w.id+' was not cancelled. Check the queue.')
   }
   if(next.round!==ref.current.round)ratings.current={}
-  const preview=staff&&next.round===ref.current.round?ref.current.sel:''
+  const preview=body.staff&&next.round===ref.current.round?ref.current.sel:''
   const id=ticket||(body.staff?preview:patient(next))
   next.sel=where(next,id)>=0?id:body.staff?next.lines.find(l=>l.list.length)?.list[0]||'':''
   if(!body.staff)next.ratings=ratings.current
