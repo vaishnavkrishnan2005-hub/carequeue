@@ -26,15 +26,32 @@ function issue(d:Doc,room:number,key:string,source:string){
  d.q=update(d.q,'issue',room,source)
  d.tickets[key]=d.q.lines[room].list.length===before?'full':d.q.sel
 }
+function remember(d:Doc,key:string,now:number){
+ d.ops[key]=now
+ const keys=Object.keys(d.ops)
+ if(keys.length>200)delete d.ops[keys[0]]
+}
 function mature(d:Doc,now:number){
  if(d.q.mode==='hardware')return false
+ let changed=false
+ for(const [room,c] of Object.entries(d.deskCommands||{})){
+  const r=Number(room)
+  if(c.due>now)continue
+  delete d.deskCommands![r]
+  changed=true
+  // Every doctor action advances the room revision. Never apply a delayed
+  // action to a different consultation, even after an outage or a retry.
+  if(c.epoch!==d.q.epoch||c.changes!==d.q.lines[r].changes)continue
+  d.q=update(d.q,c.op,r,c.value)
+  remember(d,c.key,now)
+ }
  const before=d.pending.length
  d.pending=d.pending.filter(p=>{
   if(p.due>now)return true
-  issue(d,p.room,p.key,'online')
+  issue(d,p.room,p.key,p.walk?'walk-in':'online')
   return false
  })
- return before!==d.pending.length
+ return changed||before!==d.pending.length
 }
 const actions=['next','miss','repeat','recall','halt','unhalt','return','duration','auto','pause','resume','tick','priority','move','reset','mode']
 
@@ -72,18 +89,28 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
   const pending=d.pending.find(p=>p.key===key)
   if(!d.tickets[key]&&!pending){
    if(op==='issue'){
-    if(control(d,now).counter)return err('Use the connected counter button.')
     if(b.epoch!==q.epoch||q.mode!=='desk')return err('This controller is inactive.')
 
    }
    if(last(q,r)>=999)return err('Room full. Contact staff.')
-   if(op==='book'){
+   if(op==='issue'&&control(d,now).counter){
+    // A desk walk-in is also a booking. Keep it separate from physical
+    // tickets and ahead of online bookings in the same open window.
+    d.serial=(d.serial||0)+1
+    const due=now+1000
+    for(const p of d.pending)if(p.room===r&&!p.walk&&(p.onlineDeadline??p.due)>now){
+     p.onlineDeadline??=p.due
+     p.due=Math.max(p.due,due)
+    }
+    d.pending.push({key,room:r,due,order:d.serial,walk:true})
+    d.pending.sort((a,b)=>Number(!!b.walk)-Number(!!a.walk)||a.order-b.order)
+   }else if(op==='book'){
     if(!canBook(d,now))return err('Online booking paused. Please check with the counter.',503)
     if(q.mode==='hardware'&&l.list.length+l.missed.length>=cap)return err('Room full. Contact staff.')
     d.burst=d.burst.filter(t=>now-t<10000)
     if(d.burst.length>=20)return err('Busy. Try again in a few seconds.',429)
     d.burst.push(now)
-    // A walk-in commits immediately. An online request stays provisional for 1 s.
+    // No booking is discarded. A physical walk-in is confirmed first.
     d.serial=(d.serial||0)+1
     d.pending.push({key,room:r,due:now+1000,order:d.serial})
    }else issue(d,r,key,'walk-in')
@@ -105,7 +132,10 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     changeMode(d,value,r,now)
    }else{
     if(q.mode!=='desk')return err('This controller is inactive.')
-    if(doctorKeys.includes(op)&&control(d,now).rooms[r])return err('Doctor controls are active in this room.')
+    const shared=doctorKeys.includes(op)&&op!=='halt'
+    const physical=d.physical?.[r]
+    if(shared&&physical?.op===op&&now-physical.time<1000)return err('Already handled by the doctor board.')
+    if(op==='halt'&&d.deskCommands?.[r]){delete d.deskCommands[r];mark()}
     if(op!=='halt'&&b.changes!==l.changes)return err('This room changed. Check the current token and try again.')
     if(l.halted&&!['unhalt','reset'].includes(op))return err('Queue halted. Resume first.')
     if(op==='move'&&r<2&&q.lines[1-r].halted)return err('Destination halted.')
@@ -115,15 +145,24 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     if(['priority','move'].includes(op)&&(l.list.indexOf(value)<=0||op==='move'&&r>1))return err('Check the selected token.')
     if(['return','recall'].includes(op)&&!l.missed.includes(value))return err('This token is not on the missed list.')
     if(['pause','duration','next'].includes(op)&&value!=null&&(!Number.isInteger(value)||value<0||value>30))return err('Check the minutes.',400)
+    if(shared&&(control(d,now).rooms[r]||d.deskCommands?.[r])){
+     d.deskCommands??={}
+     const pending=d.deskCommands[r]
+     if(pending&&pending.key!==key)return err('A desk action is pending in this room.')
+     if(!pending){
+      d.deskCommands[r]={key,op,value,epoch:q.epoch,changes:l.changes,due:now+1000}
+      mark()
+     }
+     return reply({pending:true,command:true})
+    }
     if(op==='reset'){
+     if(Object.keys(d.deskCommands||{}).length)return err('Wait for the pending desk action.')
      if(q.lines.some(x=>x.halted))return err('Clear emergency halts before resetting.')
-     delete d.withdraw;Object.assign(d,fresh(),{q,devices:d.devices})
+     delete d.physical;delete d.withdraw;Object.assign(d,fresh(),{q,devices:d.devices})
     }
    }
    if(op!=='mode')d.q=update(q,op,r,value)
-   d.ops[key]=now
-   const keys=Object.keys(d.ops)
-   if(keys.length>200)delete d.ops[keys[0]]
+   remember(d,key,now)
    mark()
   }
  }

@@ -1,10 +1,12 @@
 // Hub protocol v2. Only the ESP32 may allocate in hardware mode. The cloud
 // applies a contiguous, idempotent stream of operations from its journal.
 import {update,all,type State} from './queue.ts'
-export type Pending={key:string,room:number,due:number,order:number}
+export type Pending={key:string,room:number,due:number,order:number,walk?:boolean,onlineDeadline?:number}
 export type Hub={supportsCancel?:boolean,uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
 export type Device={seen:number,backup:boolean}
 export type Doc={
+ deskCommands?:Record<number,{key:string,op:string,value:any,epoch:number,changes:number,due:number}>,
+ physical?:Record<number,{op:string,time:number}>,
  auto?:{uid:string,seen:number,doctors:number[],backup:boolean,results:Record<string,string>},
  withdraw?:{room:number,order:number,token:string}[],q:State,pending:Pending[],tickets:Record<string,string>,ops:Record<string,number>,
  devices:Record<string,Device>,burst:number[],hub?:Hub,serial?:number
@@ -35,6 +37,7 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   d.hub.drain=true
   return
  }else if(value==='hardware'){
+  if(Object.keys(d.deskCommands||{}).length)throw Error('Wait for the pending desk command.')
   if(d.pending.length)throw Error('Finish pending bookings and retry.')
   if(d.q.lines.some((l,i)=>l.delay||total(d.q,i)>cap))throw Error('Resume breaks and keep each room at 64 active and missed tokens or fewer.')
  }
@@ -112,6 +115,9 @@ function automatic(d:Doc,b:any,now:number,mark:()=>void){
   }else if(doctorKeys.includes(op)&&control(d,now).rooms[r]&&(op==='halt'||rev===l.changes)
     &&l.halted===(op==='unhalt')&&(op!=='recall'||l.missed.length)
     &&(!['next','miss','repeat'].includes(op)||(l.list.length&&!l.delay))){
+   d.physical??={}
+   d.physical[r]={op,time:now}
+   if(d.deskCommands)delete d.deskCommands[r]
    d.q=update(d.q,op,r,op==='recall'?l.missed[0]:null);result='ok'
   }
   results[id]=a.results[id]=result

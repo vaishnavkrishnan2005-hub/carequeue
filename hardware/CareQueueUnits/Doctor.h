@@ -63,11 +63,13 @@ void runUnit(){
       if(key!=4||state.missed.length())op=names[key-1];
     }
   }
-  if(!strcmp(op,"state")&&millis()-lastRefresh<650)return;
+  if(!strcmp(op,"state")&&millis()-lastRefresh<400)return;
   // During a poll only accept keys if the observed room hasn't changed.
   int old=state.changes,epoch=state.epoch;
   if(strcmp(op,"state"))accepting=false;
   refreshQueue(op);
+  // Preserve a halt pressed during a valid poll even when the display
+  // revision changes. Never replay a button across controller sessions.
   if(!synced||!state.hardware||epoch!=state.epoch)pending=0;
   else if(old!=state.changes&&pending!=5)pending=0;
   accepting=synced&&state.hardware;

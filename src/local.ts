@@ -106,6 +106,14 @@ export function useQueue(){
  },[])
  async function change(op:string,r=0,value:any=null){
   if(op==='select'){select(value);return}
+  if(current.current&&op==='halt'&&key.current){
+   const sid=session.current,n=++counter.current,q=ref.current
+   try{
+    const out=await send({op,r,key:key.current,id:refId(),round:q.round,epoch:q.epoch,changes:q.lines[r].changes})
+    if(sid===session.current)accept(out,n)
+   }catch(e:any){if(sid===session.current)failure(e)}
+   return
+  }
   if(current.current)return
   current.current=true;setBusy(true);say('')
   const sid=session.current,n=++counter.current,q=ref.current
@@ -120,9 +128,12 @@ export function useQueue(){
    let out=await send(body)
    for(let i=0;out.pending&&i<10;i++){
     if(out.link==='offline')break
-    await delay(i?800:1050);out=await send(body)
+    await delay(i?800:1050)
+    if(session.current!==sid)return
+    out=await send(body)
    }
    if(out.pending){
+    if(!ticket){say('Check the current queue before retrying.');return}
     setPending(true)
     say('Waiting for the hospital to confirm your number. This page will check automatically. Please do not book again.')
     return 'pending'

@@ -271,8 +271,7 @@ test('automatic room priority, emergency, counter retry, timeout, stale commands
  const cmd=(op,n,rev=0)=>[0,op,rev,String(n).padStart(24,'0')]
  assert.equal((await sync(0)).epoch,1)
  assert.deepEqual((await call('staff')).control,{counter:true,rooms:[true,false,false]})
- await call('staff','issue',{epoch:1},409)
- await call('staff','halt',{epoch:1},409)
+
  await call('staff','halt',{epoch:1,r:1})
  const id=randomUUID()
  await call('','book',{id})
@@ -281,10 +280,10 @@ test('automatic room priority, emergency, counter retry, timeout, stale commands
  tick(20)
  assert.equal((await call('','book',{id})).ticket,'A002')
  const rev=(await call()).queue.lines[0].changes
- await call('staff','next',{epoch:1,changes:rev},409)
+ assert.ok((await call('staff','next',{epoch:1,changes:rev})).command)
  const stop=await sync(1,[cmd('halt',2,rev)])
  assert.equal(stop.rooms[0].halted,true)
- await call('staff','unhalt',{epoch:1,changes:stop.rooms[0].changes},409)
+ assert.ok((await call('staff','unhalt',{epoch:1,changes:stop.rooms[0].changes})).command)
  const resume=await sync(1,[cmd('unhalt',3,stop.rooms[0].changes)])
  tick(12001)
  const desk=await call('staff')
@@ -299,4 +298,50 @@ test('automatic room priority, emergency, counter retry, timeout, stale commands
  tick(6500);await sync(2,[],0);tick(6000);await sync(2,[],0)
  assert.deepEqual((await call('staff')).control,{counter:true,rooms:[false,false,false]})
  await call('staff','halt',{epoch:2})
+})
+test('desk alone waits one second with a doctor connected and retry never advances twice',async()=>{
+ const {call,tick}=setup()
+ await call('counter','sync',{...packet,epoch:0,autoV1:true,commands:[]})
+ const req={epoch:1,id:randomUUID()}
+ assert.ok((await call('staff','next',req)).command)
+ tick(999)
+ assert.equal((await call()).queue.lines[0].list[0],'A012')
+ tick(1)
+ for(let i=0;i<2;i++)assert.equal((await call('staff','next',req)).queue.lines[0].list[0],'A013')
+})
+test('same turn, board wins from either arrival order for all shared doctor commands',async()=>{
+ for(const op of ['next','repeat','miss','recall','unhalt']){
+  const {call,tick}=setup()
+  if(op==='recall')await call('staff','miss')
+  if(op==='unhalt')await call('staff','halt')
+  const sync=(epoch,commands=[])=>call('counter','sync',{...packet,epoch,autoV1:true,commands})
+  const start=await sync(0),changes=start.rooms[0].changes
+  const req={epoch:1,id:randomUUID(),changes,value:op==='recall'?'A012':null}
+  assert.ok((await call('staff',op,req)).pending)
+  tick(999)
+  const board=await sync(1,[[0,op,changes,'b'.repeat(24)]])
+  assert.equal(board.results['b'.repeat(24)],'ok')
+  tick(10)
+  await call('staff',op,req,409)
+  await call('staff',op,{epoch:1,changes:changes+1,value:req.value},409)
+  assert.equal((await call()).queue.lines[0].changes,changes+1)
+ }
+})
+test('immediate web halt preempts a pending next, and hardware walk-in gets first of three separate tokens',async()=>{
+ const {call,tick}=setup()
+ const sync=(epoch,commands=[])=>call('counter','sync',{...packet,epoch,autoV1:true,commands})
+ await sync(0)
+ await call('staff','next',{epoch:1})
+ const halted=await call('staff','halt',{epoch:1})
+ assert.equal(halted.queue.lines[0].halted,true)
+ const web={id:randomUUID()},desk={epoch:1,id:randomUUID()}
+ await call('','book',web)
+ await call('staff','issue',desk)
+ tick(995)
+ const board=await sync(1,[[0,'walk',1,'a'.repeat(24)]])
+ assert.equal(board.results['a'.repeat(24)],'A019')
+ tick(10)
+ assert.equal((await call('staff','issue',desk)).ticket,'A020')
+ assert.equal((await call('','book',web)).ticket,'A021')
+ assert.equal((await call()).queue.lines[0].list[0],'A012')
 })

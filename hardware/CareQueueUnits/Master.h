@@ -167,7 +167,11 @@ void pump(){
     delete res;
   }
   if(WiFi.status()!=WL_CONNECTED){connected=false;return;}
-  if(inFlight||time(nullptr)<1700000000||millis()-lastSend<(live()?(data.count||data.releasing||pendingInput()?180U:1100U):2500U))return;
+  // Send button events on the next available HTTPS request without
+  // waiting for the normal heartbeat. Retries retain the same input IDs.
+  if(inFlight||time(nullptr)<1700000000)return;
+  if(!(automatic&&live()&&pendingInput())&&
+     millis()-lastSend<(live()?(data.count||data.releasing?180U:1100U):2500U))return;
   JsonDocument b;
   b["key"]=CQ_DEVICE_KEY;b["op"]="sync";b["uid"]=data.uid;
   b["epoch"]=data.epoch;b["base"]=data.base;b["left"]=data.count;
