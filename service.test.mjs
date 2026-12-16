@@ -204,3 +204,41 @@ test('a dropped browser response recovers its own booking, even after an outage'
  assert.equal((await call()).receipt,undefined)
  assert.equal((await call('','state',{lookup:randomUUID(),lookupRound:0})).receipt,'missing')
 })
+test('no default patient, private cancellation, ETA and number preservation',async()=>{
+ const {call,tick}=setup(),id=randomUUID()
+ assert.equal((await call()).queue.sel,'')
+ await call('','book',{id});tick(1001)
+ const value=(await call('','book',{id})).ticket
+ await call('','cancel',{value},403)
+ await call('','cancel',{id,value:'A016'},403)
+ const later=await call('staff','issue')
+ assert.equal(estimate(later.queue.lines[0],later.ticket).wait,40)
+ const a=await call('','cancel',{id,value})
+ assert.equal(estimate(a.queue.lines[0],later.ticket).wait,35)
+ assert.ok(!a.queue.lines[0].list.includes(value))
+ await call('staff','cancel',{value:later.ticket})
+ assert.equal((await call('staff','issue')).ticket,'A021')
+ await call('staff','cancel',{value:'A012'},409)
+ await call('staff','reset',{changes:2})
+ await call('','cancel',{id,value},409)
+})
+test('master decides cancellation, including call in flight',async()=>{
+ for(const race of [false,true]){
+  const {call,tick}=setup(),id=randomUUID(),extra={cancelV1:true}
+  await start(call)
+  await call('','book',{id});tick(1100)
+  await send(call,[[0,'online','A019',1]])
+  const value='A019'
+  await call('','cancel',{id,value},409)
+  await send(call,[],1,extra)
+  const pending=await call('','cancel',{id,value})
+  assert.ok(pending.queue.lines[0].list.includes(value))
+  assert.deepEqual((await send(call,[],1,extra)).withdraw,[[0,2,value]])
+  const events=race?Array.from({length:7},(_,i)=>[0,'next','A0'+(12+i),0]):[]
+  events.push([0,race?'kept':'cancel',value,2])
+  await send(call,events,1,extra)
+  const result=await call()
+  assert.deepEqual(result.cancelling,[])
+  assert.equal(result.queue.lines[0].list.includes(value),race)
+ }
+})

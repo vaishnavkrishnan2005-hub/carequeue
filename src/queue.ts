@@ -4,7 +4,7 @@ function line(list:string[],minutes:number){
  return {list,minutes,halted:false,call:0,changes:0,automatic:false,elapsed:0,delay:0,missed:[] as string[],done:[] as string[],history:[minutes-1,minutes+1,minutes,minutes-1,minutes+1],skips:0,returns:0}
 }
 export function initial(){
- return {version:0,floor:[0,0,0],epoch:0,mode:"desk",round:0,source:{} as Record<string,string>,sel:'A016',lines:[line(ids('A',12,7),5),line(ids('B',8,3),4),line(ids('C',4,5),7)],ratings:{} as Record<string,number>,
+ return {version:0,floor:[0,0,0],epoch:0,mode:"desk",round:0,source:{} as Record<string,string>,sel:'',lines:[line(ids('A',12,7),5),line(ids('B',8,3),4),line(ids('C',4,5),7)],ratings:{} as Record<string,number>,
  visits:[] as {id:string,room:number,duration:number,wait:number,predicted:number}[], waited:{} as Record<string,number>, predictions:{} as Record<string,number>}
 }
 export type State=ReturnType<typeof initial>
@@ -31,6 +31,15 @@ export function update(prev:State,type:string,r=0,value:any=null){
  }
  if(type==='halt')l.halted=true
  if(type==='unhalt')l.halted=false
+ if(type==='cancel'&&(l.list.indexOf(value)>0||l.missed.includes(value))){
+  const i='ABC'.indexOf(value[0])
+  s.floor??=[0,0,0]
+  s.floor[i]=Math.max(s.floor[i],Number(value.slice(1)))
+  l.list=l.list.filter(x=>x!==value)
+  l.missed=l.missed.filter(x=>x!==value)
+  delete s.source[value];delete s.predictions[value];delete s.waited[value]
+  if(s.sel===value)s.sel=''
+ }
  if(type==='issue'){
   const prefix='ABC'[r],last=Math.max(s.floor?.[r]||0,...s.lines.flatMap(all).filter(x=>x.startsWith(prefix)).map(x=>+x.slice(1)))
   if(last<999){s.sel=prefix+String(last+1).padStart(3,'0');l.list.push(s.sel);s.source[s.sel]=value==="online"?"online":"walk-in";s.predictions[s.sel]=estimate(l,s.sel).wait}

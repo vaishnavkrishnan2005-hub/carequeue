@@ -93,6 +93,11 @@ bool handleCloud(const String &payload){
   if(d["drain"]==true&&!draft.count)draft.releasing=true;
   if((draft.base!=data.base||draft.releasing!=data.releasing)&&!save())return false;
   verified=true;
+  for(JsonVariant item:d["withdraw"].as<JsonArray>()){
+    if(!working())break;
+    draft=data;
+    if(draft.withdraw(item[0]|-1,cq::parse(item[2]|""),item[1]|0U)&&!save())return false;
+  }
   for(JsonVariant item:d["orders"].as<JsonArray>()){
     int room=item[0]|-1;
     uint32_t order=item[1]|0U;
@@ -140,7 +145,7 @@ void pump(){
   JsonDocument b;
   b["key"]=CQ_DEVICE_KEY;b["op"]="sync";b["uid"]=data.uid;
   b["epoch"]=data.epoch;b["base"]=data.base;b["left"]=data.count;
-  b["release"]=data.releasing;b["backup"]=onBackup();
+  b["cancelV1"]=true;b["release"]=data.releasing;b["backup"]=onBackup();
   int mask=0;
   for(int i=0;i<3;i++)if(seen[i]&&millis()-seen[i]<5500)mask|=1<<i;
   b["doctors"]=mask;

@@ -9,7 +9,7 @@ This SRP prototype uses simulated tokens only. All visitors share one demo queue
 ## How to present it
 
 1. On a laptop select **Staff sign in** and enter the code from your private sheet. Keep this screen separate from the patient device. **Staff** and **Insights** require the staff code. Reset is available only in desk mode and affects everyone using the demo.
-2. Select **Reset demo**. Open the patient view on a phone. In Room 04, A012 is being seen. A016 has four people ahead, including the current consultation. Four visits at five minutes each give a 20-minute wait.
+2. Select **Reset demo**. Open the patient view on a phone. The patient view starts with no personal token. Select **Track existing token** and choose A016. In Room 04, A012 is being seen. A016 has four people ahead, including the current consultation. Four visits at five minutes each give a 20-minute wait.
 3. Tap **Book token**, select Room 04 and confirm. At the same time have someone select **Issue token** on the desk, or press the physical Walk-in button if hardware is in control. A walk-in and online booking arriving together get A019 and A020 respectively. The staff service order shows the source of new tokens. The patient can track the new number or print the QR slip.
 4. On the kiosk enter A, 0, 2, 0, OK to look up A020. With A012 still current the wait is 40 minutes. Try Malayalam and **Read aloud**. Change the average on the desk and watch the updated estimate on the phone.
 5. Mark A012 absent. A013 becomes current. **Repeat** announces A013 again. **Recall** puts A012 immediately after A013. **Rejoin queue** retains the original gentler placement behind up to two active tokens. A separate Display tab with sound enabled can play calls, or use the ESP32 speaker.
@@ -32,7 +32,9 @@ Elapsed time is capped at one average and is subtracted only when someone is ahe
 
 - [Three modules and wiring](hardware/README.md), [shared Arduino sketch](hardware/CareQueueUnits/CareQueueUnits.ino), [speaker microSD files](hardware/CareQueue-Voice.zip), [optional USB kiosk](hardware/KIOSK.md).
 - [Views](src/page.tsx), [queue rules](src/queue.ts), [sync client](src/local.ts), [server handler](src/service.ts), [ESP32 sync and handover](src/hub.ts), [service tests](service.test.mjs) and [calculation tests](test.mjs).
-- The patient screen remembers the selected number on that device. The shared queue is stored in the hosted service. A browser refresh, leaving the staff screens, signing out or 15 minutes of inactivity locks the desk. Keep the private access sheet separate from GitHub and the presentation.
+- The patient screen remembers the selected number on that device. The shared queue is stored in the hosted service. Signed-in staff see only Staff and Insights. Sign out to return to Patient. A refresh or 15 minutes of inactivity also locks the desk.
+- Choose **Cancel token** and confirm for a waiting or missed online token booked in this browser. The private receipt stays in browser storage. Tracking a number does not grant cancellation. For walk-ins, older bookings or lost receipts, ask staff to cancel in desk mode. Cancelled numbers stay retired until reset.
+- For hardware cancellation, reflash the ESP32 master with the updated Master.h and QueueCore.h. The ESP8266 units need no change. The master confirms removal through its journal. If the token is called first it stays in service. Keep the private access sheet separate from GitHub and the presentation.
 - Malayalam uses embedded eSpeak NG speech. English and Hindi use installed device voices on the website. To regenerate web clips, install NumPy, espeakng-loader 0.2.4 and FFmpeg, run `python make-voice.py` and rebuild. Physical speaker files are generated separately.
 
 ## Development

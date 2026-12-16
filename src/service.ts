@@ -51,7 +51,21 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  }
  if(board)return err('Use firmware v2. Doctor boards connect locally.',403)
  if(op==='login'&&!staff)return err('Check the staff code.',403)
- if(op==='book'||op==='issue'){
+ if(op==='cancel'){
+  if(b.round!==q.round||typeof value!=='string'||!(/^[ABC][0-9]{3}$/).test(value))return err('Check this booking.')
+  if(!staff&&(!validKey(id)||d.tickets[key]!==value))return err('Use the browser that booked this token.',403)
+  if(l.list.indexOf(value)<=0&&!l.missed.includes(value))return err('Only waiting or missed tokens can be cancelled.')
+  if(q.mode==='hardware'){
+   if(!canBook(d,now)||!d.hub?.supportsCancel)return err('Cancellation needs a connected, updated ESP32. Check with staff.')
+   d.withdraw??=[]
+   if(!d.withdraw.some(w=>w.token===value)){
+    d.serial=(d.serial||0)+1
+    d.withdraw.push({room:r,token:value,order:d.serial});mark()
+   }
+  }else{
+   d.q=update(q,'cancel',r,value);mark()
+  }
+ }else if(op==='book'||op==='issue'){
   if(op==='issue'&&!staff)return err('Counter access required.',403)
   if(!validKey(id))return err('Invalid booking reference.',400)
   if(b.round!==q.round)return err('The demo restarted. Please try again.')
@@ -101,7 +115,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     if(['pause','duration','next'].includes(op)&&value!=null&&(!Number.isInteger(value)||value<0||value>30))return err('Check the minutes.',400)
     if(op==='reset'){
      if(q.lines.some(x=>x.halted))return err('Clear emergency halts before resetting.')
-     Object.assign(d,fresh(),{q,devices:d.devices})
+     delete d.withdraw;Object.assign(d,fresh(),{q,devices:d.devices})
     }
    }
    if(op!=='mode')d.q=update(q,op,r,value)
@@ -114,14 +128,14 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  const state=d.q
  const ticket=op==='issue'||op==='book'?d.tickets[key]:undefined
  // Patients need order and timing, never visits, feedback, control logs or keys.
- const queue=staff?state:{...state,sel:'A016',source:{},visits:[],ratings:{},waited:{},predictions:{},
+ const queue=staff?state:{...state,sel:'',source:{},visits:[],ratings:{},waited:{},predictions:{},
    lines:state.lines.map(({history,skips,returns:back,...line})=>({...line,history:[Math.round(history.reduce((a,b)=>a+b,0)/history.length)],skips:0,returns:0}))}
  const devices=staff?Object.fromEntries(Object.entries(d.devices).map(([name,v])=>[name,{online:now-v.seen<16000,backup:v.backup}])):undefined
  // Requests that lost their HTTP response can check the reference without
  // placing a new booking. No sequential token lookup can claim a receipt.
  const ref=role==='guest'&&validKey(b.lookup)&&b.lookupRound===state.round?'guest-'+b.lookup:''
  const receipt=ref?(d.tickets[ref]||(d.pending.some(p=>p.key===ref)?'pending':'missing')):undefined
- return reply({queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now),handover:!!d.hub?.drain})
+ return reply({cancelling:d.withdraw?.map(w=>w.token)||[],queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now),handover:!!d.hub?.drain})
 }
 export async function handle(req:Request,env:any,clock=Date.now){
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type'}})

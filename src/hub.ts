@@ -2,10 +2,10 @@
 // applies a contiguous, idempotent stream of operations from its journal.
 import {update,all,type State} from './queue.ts'
 export type Pending={key:string,room:number,due:number,order:number}
-export type Hub={uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
+export type Hub={supportsCancel?:boolean,uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
 export type Device={seen:number,backup:boolean}
 export type Doc={
- q:State,pending:Pending[],tickets:Record<string,string>,ops:Record<string,number>,
+ withdraw?:{room:number,order:number,token:string}[],q:State,pending:Pending[],tickets:Record<string,string>,ops:Record<string,number>,
  devices:Record<string,Device>,burst:number[],hub?:Hub,serial?:number
 }
 const ttl=12000
@@ -28,7 +28,7 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   // A powered-off master may have printed up to one full unsent journal.
   d.q.floor=[0,1,2].map(i=>Math.min(999,last(d.q,i)+journalLimit))
   for(const p of d.pending)d.tickets[p.key]='uncertain'
-  d.pending=[]
+  d.pending=[];d.withdraw=[]
   value='desk'
  }else if(value==='desk'&&d.hub){
   d.hub.drain=true
@@ -44,7 +44,7 @@ function image(q:State){
  return q.lines.map((l,i)=>({list:l.list.slice(0,cap),missed:l.missed.slice(0,cap),last:last(q,i),
   call:l.call,halted:l.halted,delay:l.delay,changes:l.changes}))
 }
-const localOps=['walk','online','next','miss','repeat','recall','halt','unhalt','full']
+const localOps=['walk','online','next','miss','repeat','recall','halt','unhalt','full','cancel','kept']
 function replay(d:Doc,event:any,now:number){
  if(!Array.isArray(event)||event.length!==4)throw Error('Event format')
  const [r,op,token,order]=event
@@ -64,6 +64,14 @@ function replay(d:Doc,event:any,now:number){
    if(op==='online')d.tickets[p!.key]=token
   }
   if(op!=='walk')d.pending=d.pending.filter(x=>x!==p)
+  return
+ }
+ if(op==='cancel'||op==='kept'){
+  const request=d.withdraw?.find(w=>w.room===r&&w.order===order&&w.token===token)
+  const waiting=l.list.indexOf(token)>0||l.missed.includes(token)
+  if(!request||waiting!==(op==='cancel'))throw Error('Cancellation mismatch')
+  if(waiting)d.q=update(q,'cancel',r,token)
+  d.withdraw=d.withdraw!.filter(w=>w!==request)
   return
  }
  if(l.halted!==(op==='unhalt'))throw Error('Halt mismatch')
@@ -98,6 +106,7 @@ export function sync(d:Doc,b:any,now:number,mark:()=>void){
   heartbeat();mark();return snapshot()
  }
  const h=d.hub
+ if(h.supportsCancel!==(b.cancelV1===true)){h.supportsCancel=b.cancelV1===true;mark()}
  if(b.base>h.ack||b.base+b.left<h.ack)throw Error('Journal gap')
  for(let i=0;i<b.events.length;i++){
   if(b.base+i<h.ack)continue
@@ -105,7 +114,7 @@ export function sync(d:Doc,b:any,now:number,mark:()=>void){
  }
  const complete=h.ack===b.base+b.left
  if(b.release){
-  if(!h.drain||d.pending.length||!complete)throw Error('Handover not ready')
+  if(!h.drain||d.pending.length||d.withdraw?.length||!complete)throw Error('Handover not ready')
   delete d.hub;d.q=update(d.q,'mode',0,'desk');mark()
   return snapshot()
  }
@@ -114,5 +123,6 @@ export function sync(d:Doc,b:any,now:number,mark:()=>void){
  // Keep unconfirmed requests in the cloud until the board reports a result.
  // Replaying an identical poll cannot create a second result for an order.
  const orders=complete?d.pending.filter(p=>p.due<=now).slice(0,6).map(p=>[p.room,p.order]):[]
- return {mode:'hardware',epoch:d.q.epoch,ack:h.ack,orders,drain:h.drain&&!d.pending.length&&complete}
+ const withdraw=complete&&h.supportsCancel?d.withdraw?.slice(0,6).map(w=>[w.room,w.order,w.token]):undefined
+ return {mode:'hardware',epoch:d.q.epoch,ack:h.ack,orders,withdraw,drain:h.drain&&!d.pending.length&&!d.withdraw?.length&&complete}
 }

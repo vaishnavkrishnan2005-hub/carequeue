@@ -5,8 +5,8 @@
 // Independent of Arduino so exactly these rules can also run on the test host.
 namespace cq {
 constexpr int ROOMS=3,CAP=64,MAX_EVENTS=128;
-enum Op:uint8_t {Walk,Online,Next,Miss,Repeat,Recall,Halt,Unhalt,Full,Invalid};
-static const char *const names[]={"walk","online","next","miss","repeat","recall","halt","unhalt","full"};
+enum Op:uint8_t {Walk,Online,Next,Miss,Repeat,Recall,Halt,Unhalt,Full,Cancel,Kept,Invalid};
+static const char *const names[]={"walk","online","next","miss","repeat","recall","halt","unhalt","full","cancel","kept"};
 inline uint16_t parse(const char *s){
   if(!s||strlen(s)!=4||s[0]<'A'||s[0]>'C')return 0;
   int v=0;
@@ -79,6 +79,21 @@ struct State{
       l.revision++;
     }
     log[count++]={order,token,(uint8_t)r,op};
+    return true;
+  }
+  bool withdraw(int r,uint16_t token,uint32_t order){
+    if(!allowed()||r<0||r>=ROOMS||!token||!order)return false;
+    for(int i=0;i<count;i++)if(log[i].order==order)return false;
+    Room &l=rooms[r];
+    auto remove=[token](uint16_t *a,uint8_t &n,int start){
+      for(int i=start;i<n;i++)if(a[i]==token){
+        --n;memmove(a+i,a+i+1,(n-i)*sizeof(uint16_t));return true;
+      }
+      return false;
+    };
+    bool removed=remove(l.list,l.n,1)||remove(l.missed,l.m,0);
+    if(removed)l.revision++;
+    log[count++]={order,token,(uint8_t)r,removed?Cancel:Kept};
     return true;
   }
   bool acknowledge(uint32_t next){

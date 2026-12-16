@@ -5,7 +5,12 @@ const delay=(ms:number)=>new Promise(ok=>setTimeout(ok,ms))
 const refId=()=>crypto.randomUUID()
 const read=(k:string)=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
 const save=(k:string,v:any)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
-const trackKey='carequeue.live.token'
+const trackKey='carequeue.patient.tracked'
+const proof=(round:number,id:string)=>'carequeue.receipt.'+round+'.'+id
+const patient=(q:State)=>{
+ const t=read(trackKey)
+ return t?.round===q.round&&where(q,t.id)>=0?t.id:''
+}
 const requestKey='carequeue.live.pending'
 async function send(data:any){
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8500)
@@ -23,8 +28,10 @@ export function useQueue(){
  const [staff,unlock]=useState(false),[devices,boards]=useState<any>({})
  const [connection,status]=useState('connecting'),[notice,say]=useState(''),[busy,setBusy]=useState(false)
  const [hub,hubStatus]=useState({link:'desk',booking:true,handover:false})
+ const [cancelling,requests]=useState<string[]>([])
  const [pendingBook,setPending]=useState(false)
  const current=useRef(false),ready=useRef(false),counter=useRef(0),seq=useRef(0)
+ const withdrawal=useRef<{id:string,round:number}|null>(null)
  const ratings=useRef<Record<string,number>>({})
  function accept(body:any,n:number,ticket?:string){
   const next=body.queue as State
@@ -35,21 +42,28 @@ export function useQueue(){
   }
   seq.current=n
   hubStatus({link:body.link||'desk',booking:body.booking!==false,handover:!!body.handover})
-  const tracked=read(trackKey)
+  const waiting:string[]=body.cancelling||[]
+  requests(waiting)
+  const w=withdrawal.current
+  if(w&&!waiting.includes(w.id)){
+   withdrawal.current=null
+   if(w.round===next.round)say(where(next,w.id)<0?w.id+' cancelled.':w.id+' was not cancelled. Check the queue.')
+  }
   if(next.round!==ref.current.round)ratings.current={}
-  const id=ticket||(ready.current&&next.round===ref.current.round?ref.current.sel:tracked?.round===next.round?tracked.id:'A016')
-  next.sel=where(next,id)<0?'A016':id
+  const preview=staff&&next.round===ref.current.round?ref.current.sel:''
+  const id=ticket||(body.staff?preview:patient(next))
+  next.sel=where(next,id)>=0?id:body.staff?next.lines.find(l=>l.list.length)?.list[0]||'':''
   if(!body.staff)next.ratings=ratings.current
-  if(ticket)save(trackKey,{id:next.sel,round:next.round})
+  if(ticket&&!body.staff&&next.sel)save(trackKey,{id:next.sel,round:next.round})
   ready.current=true;status('online');boards(body.devices||{});set(ref.current=next)
  }
  function select(id:string){
   if(where(ref.current,id)<0)return
-  set(ref.current={...ref.current,sel:id});save(trackKey,{id,round:ref.current.round})
+  set(ref.current={...ref.current,sel:id});if(!key.current)save(trackKey,{id,round:ref.current.round})
  }
  function logout(){
   session.current++;key.current='';unlock(false);boards({});say('')
-  set(ref.current={...ref.current,visits:[],ratings:ratings.current,predictions:{},waited:{},source:{}})
+  set(ref.current={...ref.current,sel:patient(ref.current),visits:[],ratings:ratings.current,predictions:{},waited:{},source:{}})
  }
  function failure(e:any){
   if(!e.code){status('offline');say('Connection interrupted. Check the queue before retrying.')}
@@ -73,7 +87,7 @@ export function useQueue(){
       const match=ref&&ref.id===read(requestKey+'.book')?.id&&ref.round===body.queue.round
       setPending(!!match&&body.receipt==='pending')
       if(match&&/^[ABC][0-9]{3}$/.test(body.receipt)){
-       recovered=body.receipt;save(requestKey+'.book',null)
+       recovered=body.receipt;save(proof(ref.round,body.receipt),ref.id);save(requestKey+'.book',null)
        say('Booking confirmed · '+recovered+'. Select Token to see your QR code.')
       }else if(match&&['full','uncertain'].includes(body.receipt)){
        save(requestKey+'.book',null)
@@ -98,7 +112,7 @@ export function useQueue(){
   const ticket=op==='book'||op==='issue'
   const pending=read(requestKey+'.'+op)
   const reuse=ticket&&pending?.round===q.round&&pending.r===r&&(op==='book'||Date.now()-pending.time<300000)
-  const id=op==='rate'?q.sel:reuse?pending.id:refId()
+  const id=op==='cancel'&&!key.current?read(proof(q.round,value)):op==='rate'?q.sel:reuse?pending.id:refId()
   if(ticket)save(requestKey+'.'+op,{r,id,time:Date.now(),round:q.round})
   const body={op,r,id,value:op==='login'?null:value,round:q.round,epoch:q.epoch,changes:q.lines[r].changes,
     key:op==='login'?value:op==='book'?'':key.current}
@@ -119,6 +133,11 @@ export function useQueue(){
     session.current++;key.current=value;unlock(true)
    }
    if(op==='rate')ratings.current[q.sel]=value
+   if(op==='book')save(proof(q.round,out.ticket),id)
+   if(op==='cancel'){
+    if(out.cancelling?.includes(value)){withdrawal.current={id:value,round:q.round};say('Waiting for the ESP32 to confirm cancellation of '+value+'.')}
+    else say(value+' cancelled.')
+   }
    if(ticket)save(requestKey+'.'+op,null)
    if(op==='book'&&key.current){
     const full=await send({key:key.current})
@@ -130,5 +149,5 @@ export function useQueue(){
   }catch(e:any){if(sid===session.current)failure(e)}
   finally{current.current=false;setBusy(false)}
  }
- return {queue,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded:ready.current,clearNotice:()=>say('')}
+ return {cancelling,owned:!!read(proof(queue.round,queue.sel)),queue,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded:ready.current,clearNotice:()=>say('')}
 }

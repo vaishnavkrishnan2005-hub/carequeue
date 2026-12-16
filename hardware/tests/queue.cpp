@@ -4,6 +4,13 @@
 #include <iostream>
 using namespace cq;
 int main(){
+  State w={}; w.active=true;
+  assert(w.accept(0,Walk)&&w.accept(0,Online,1));
+  assert(w.withdraw(0,2,2)&&w.rooms[0].n==1&&w.log[2].op==Cancel);
+  assert(!w.withdraw(0,2,2));
+  assert(w.withdraw(0,1,3)&&w.log[3].op==Kept);
+  assert(w.accept(0,Miss)&&w.withdraw(0,1,4)&&!w.rooms[0].m);
+  assert(w.accept(0,Walk)&&w.rooms[0].at(0)==3);
   State s={};
   assert(!s.accept(0,Next));
   s.active=true;
