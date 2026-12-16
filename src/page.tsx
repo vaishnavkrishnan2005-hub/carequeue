@@ -4,7 +4,7 @@ import React,{useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LockKeyhole,LogOut,UserRound,Stethoscope,RotateCcw,MapPin,Clock3,Radio,Ticket,UsersRound,Calculator,Minus,Plus,Check,X,BellRing,FlaskConical,Hospital,Timer,Grid3x3,Monitor,ChartColumn,Volume2,QrCode,Delete,Printer,Pause,Play,Languages,ChevronDown} from 'lucide-react'
 import {useQueue} from './local'
-import {minute,midnight,slots,expected,clock,rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
+import {bookingOpen,clinicEnd,openForBooking,minute,midnight,slots,expected,clock,rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
 import QR from 'qrcode-generator'
 import jsQR from 'jsqr'
 const routes=['patient','staff','kiosk','display','admin']
@@ -138,12 +138,15 @@ function App(){
  const stale=offline||hardware&&!['live','handover'].includes(hub.link)
  const [pref,P]=useState(0),[late,L]=useState('')
  const session=s.lines[booking].session
- const closed=session&&(session.now<session.day+480*minute||midnight(session.now)!==session.day)
+ const closed=session&&(!openForBooking(session.now)||midnight(session.now)!==session.day)
+ const today=midnight(session?.now??Date.now())
+ const closingTime=clock(today+clinicEnd*minute)
+ const hoursMessage=!session?'':session.now<today+bookingOpen*minute?'Online booking opens today at 8:00 AM.':!openForBooking(session.now)?'Online booking is closed for today. It reopens at 8:00 AM IST.':'Waiting for staff to open today’s queue.'
  const bookingPaused=offline||!hub.booking||pendingBook||!!closed
  const bookLabel=['Book token','ടോക്കൺ എടുക്കുക','टोकन बुक करें']
  const bookLine=s.lines[booking]
- const choices=hardware?[]:slots(bookLine,booking).filter(x=>x.at>(session?.now||0))
- const unavailable=pref>0&&!choices.some(x=>x.at===pref)
+ const choices=hardware?[]:slots(bookLine,booking)
+ const unavailable=!hardware&&(!choices.length||pref>0&&!choices.some(x=>x.at===pref))
  const [resetKey,resetK]=useState(0)
  const [route,V]=useState(initialRoute),[g,G]=useState(()=>{try{return [1,2].find(n=>n===Number(localStorage.getItem("carequeue-lang")))||0}catch{return 0}}),[r,R]=useState(0),[delay,D]=useState(10),[duration,U]=useState(''),[sound,S]=useState(true),[slip,T]=useState(''),[note,N]=useState('')
  const doctor=!!hub.control?.rooms[r],counterActive=!!hub.control?.counter
@@ -234,7 +237,7 @@ function App(){
  {loaded&&(view===3||staff||view===0&&id)&&alerts}</div></div>
  {restored&&!paused&&!pendingBook&&<aside className="notice restored" role="status">{restricted?'Queue synced. Online booking is open.':['Live updates and online booking are back.','ക്യൂ വിവരങ്ങൾ പുതുക്കി. ഓൺലൈൻ ബുക്കിങ് വീണ്ടും ലഭ്യമാണ്.','लाइव अपडेट और ऑनलाइन बुकिंग फिर से शुरू हो गए हैं।'][g]}</aside>}
  {offline&&<aside className="notice" role="status">{connection==='connecting'?'Connecting to the shared queue…':restricted?'Cloud unreachable. Desk actions are locked. If hardware was active, check the ESP32’s local monitor.':patientNotice}</aside>}
- {!offline&&!restricted&&(!hub.booking||pendingBook)&&<aside className="notice" role="status" lang={langs[g]}>{pendingBook?pendingNotice:patientNotice}</aside>}
+ {!offline&&!restricted&&(!hub.booking&&!closed||pendingBook)&&<aside className="notice" role="status" lang={langs[g]}>{pendingBook?pendingNotice:patientNotice}</aside>}
  {staff&&restricted&&!offline&&hardware&&hub.link!=='live'&&<aside className="notice" role="status">{hub.link==='offline'?'The hospital controller has stopped reporting. It may still be serving patients locally. Check its monitor before taking over.':hub.link==='waiting'?'Waiting for the configured ESP32 to join. You can return to the desk if it is not connected.':hub.handover?'Finishing local updates. Desk controls unlock when the ESP32 confirms it has stopped.':'Receiving saved changes from the ESP32. Online booking will resume after sync.'}</aside>}
  {notice&&<aside className="notice" role="alert">{notice}<button aria-label="Dismiss" onClick={clearNotice}><X/></button></aside>}
  <div className="dashboard">
@@ -243,8 +246,8 @@ function App(){
  <label>Staff code<input autoComplete="current-password" type="password" value={code} required onChange={ev=>C(ev.target.value)} /></label>
  <div className="row"><button className="primary" type="submit" disabled={busy||!code.trim()}>Sign in</button><button className="soft" type="button" onClick={()=>go(0)}>Back to patient</button></div></form>}
  {loaded&&view===0&&<>
- <section className="card panel hours"><div><Clock3/><b>Online booking</b> 8:00 AM IST</div><div><Stethoscope/><b>Consultations</b> From 9:00 AM IST</div>
- {closed&&<p role="status">{session&&session.now<session.day+480*minute?'Booking opens today at 8:00 AM.':'Waiting for staff to open today’s queue.'}</p>}</section>
+ <section className="card panel hours"><div><Clock3/><b>Online booking</b> 8:00 AM – {closingTime} IST</div><div><Stethoscope/><b>Consultations</b> 9:00 AM – {closingTime} IST</div>
+ {closed&&<p role="status">{hoursMessage}</p>}</section>
  <section className="hero" aria-live="polite" lang={langs[g]}><img src="/waiting-room.svg" alt="" className="scene"/><div className="hero-copy">
  {!id?<><div className="hero-label"><Ticket/>CareQueue</div>
  <div className="callout">{['No token yet','ടോക്കൺ എടുത്തിട്ടില്ല','अभी कोई टोकन नहीं'][g]}</div>
@@ -323,11 +326,12 @@ function App(){
  <select aria-label="Booking room" className="booking-room" value={booking} disabled={busy} onChange={ev=>{B(+ev.target.value);P(0)}}>{rooms.map((x,i)=><option key={x} value={i}>{clinics[i]} · {x}</option>)}</select>
  {!hardware&&<label className="time-select">Preferred consultation time · IST
  <select aria-label="Preferred consultation time" className="booking-room" value={pref} disabled={busy} onChange={ev=>P(+ev.target.value)}><option value={0}>No preference · earliest available</option>
- {unavailable&&<option disabled value={pref}>Time taken · choose again</option>}
+ {unavailable&&pref>0&&<option disabled value={pref}>Time taken · choose again</option>}
  {choices.map(x=><option value={x.at} key={x.at}>{clock(x.at)} · {x.token}</option>)}</select></label>}
+ {!hardware&&!closed&&<p role="status">{choices.length?'9:00 AM start · '+avg(bookLine)+' min per token. '+(!pref?'Earliest available · '+clock(choices[0].at)+' · '+choices[0].token:''):'No online slots left today in this room. Try another room.'}</p>}
  <p>{bookLine.session?.started?'Consultation started':'Consultation not started · scheduled for 9:00 AM'}. {session?.share}% of slots are reserved for walk-ins. Times may change if the doctor starts late.</p>
  <p>{['Please arrive 15 minutes early and check in on this page.','15 മിനിറ്റ് നേരത്തെ എത്തി ഈ പേജിൽ അറിയിക്കുക.','कृपया 15 मिनट पहले आकर इस पेज पर पुष्टि करें।'][g]}</p>
- {bookingPaused&&<p role="status">{pendingBook?pendingNotice:patientNotice}</p>}
+ {bookingPaused&&<p role="status">{pendingBook?pendingNotice:closed?hoursMessage:patientNotice}</p>}
  {notice&&<p role="alert">{notice}</p>}<div className="dialog-actions"><button className="cancel" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button>
  <button className="primary" disabled={busy||bookingPaused||unavailable} onClick={()=>issue(true)}>{busy?'Booking…':bookLabel[g]}</button></div></>:slip==='recover'&&staff?<><h2>Recover without syncing?</h2>
  <p>Use only after the ESP32 has been physically disconnected. Unsynced changes will be lost. Check printed slips manually. The next 128 numbers per room will be skipped to avoid duplicates.</p>

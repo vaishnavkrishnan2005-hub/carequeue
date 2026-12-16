@@ -99,13 +99,18 @@ export function update(prev:State,type:string,r=0,value:any=null,preferred=0,cho
 
 export const minute=60000
 export const midnight=(now:number)=>Math.floor((now+330*minute)/86400000)*86400000-330*minute
+export const bookingOpen=8*60,clinicStart=9*60,clinicEnd=20*60
+export const openForBooking=(now:number)=>{
+ const minutes=(now-midnight(now))/minute
+ return minutes>=bookingOpen&&minutes<clinicEnd
+}
 export const clock=(t:number)=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'})
-type Place={index:number,at:number,fixed:boolean,arrived:boolean,eta:number,tries:number}
+type Place={index:number,at:number,baseline?:number,fixed:boolean,arrived:boolean,eta:number,tries:number}
 type Session={day:number,now:number,started:number,anchor:number,share:number,step:number,through:number,places:Record<string,Place>}
 export function schedule(s:State,now:number,shares=[50,50,50]){
  const day=midnight(now)
  for(const [r,l] of s.lines.entries()){
-  const anchor=Math.max(day+540*minute,Math.ceil(now/minute)*minute)
+  const anchor=day+clinicStart*minute
   const session:Session={day,now,started:l.list[0]?now:0,anchor,share:shares[r],step:avg(l),through:s.floor[r],places:{}}
   l.session=session
   for(const [i,t] of all(l).entries()){
@@ -117,16 +122,22 @@ export function schedule(s:State,now:number,shares=[50,50,50]){
  }
  return s
 }
-export function slots(l:Line,r:number,walk=false){
+export function slots(l:Line,r:number,walk=false,heldTime=0){
  const a=l.session
  if(!a)return []
  const result:{token:string,at:number,index:number}[]=[]
+ // The published grid starts at 09:00, independently of resets or the first call.
+ const start=a.day+clinicStart*minute,step=avg(l)*minute
  const occupied=new Set(Object.values(a.places).map(p=>p.index))
+ const times=new Set(Object.values(a.places).map(p=>p.at))
  for(let i=a.through+1;i<=999;i++){
   const reserved=Math.ceil(i*a.share/100)>Math.ceil((i-1)*a.share/100)
   if(occupied.has(i)||reserved!==walk)continue
-  const at=a.anchor+(i-1)*a.step*minute
-  if(!walk&&at>=a.day+86400000)break
+  const at=start+(i-1)*step
+  if(!walk&&at+step>a.day+clinicEnd*minute)break
+  if(times.has(at))continue
+  if(!walk&&at<=a.now&&at!==heldTime)continue
+  if(walk&&at+step<=a.now)continue
   result.push({token:'ABC'[r]+String(i).padStart(3,'0'),at,index:i})
  }
  return result
@@ -137,18 +148,18 @@ export function expected(l:Line,id:string){
  const index=l.list.indexOf(id)
  const waiting=Math.max(0,index-(l.list[0]?0:1))
  const live=a.now+(Math.max(0,waiting*avg(l)-l.elapsed)+l.delay)*minute
- const delay=Math.max(0,(a.started||a.now)-a.anchor)
+ const delay=Math.max(0,(a.started||a.now)-(p.baseline??a.anchor))
  const planned=p.at+delay
  return Math.max(live,p.eta,!a.started||p.fixed?planned:0)
 }
 function allocate(s:State,r:number,source:string,preferred:number,chosenTime:number){
  const l=s.lines[r],a=l.session!,walk=source==='walk-in'
- const options=slots(l,r,walk)
+ const options=slots(l,r,walk,chosenTime)
  const chosen=chosenTime?options.find(x=>x.at===chosenTime):options[0]
  if(!chosen){s.sel='';return}
  const t=chosen.token
  s.sel=t;s.source[t]=source
- a.places[t]={index:chosen.index,at:chosen.at,fixed:!!preferred,arrived:walk,eta:0,tries:0}
+ a.places[t]={index:chosen.index,at:chosen.at,baseline:Math.max(a.day+clinicStart*minute,a.now),fixed:!!preferred,arrived:walk,eta:0,tries:0}
  const pos=l.list.findIndex((x,i)=>i>0&&a.places[x]?.index>chosen.index)
  l.list.splice(pos<0?l.list.length:pos,0,t)
  s.predictions[t]=estimate(l,t).wait
@@ -160,7 +171,7 @@ function callReady(l:Line){
  l.list=['']
  for(const token of waiting){
   const p=a.places[token]
-  const due=p?.fixed?p.at+Math.max(0,a.started-a.anchor):0
+  const due=p?.fixed?p.at+Math.max(0,a.started-(p.baseline??a.anchor)):0
   if(l.list[0]||due>a.now||(!p?.arrived&&p?.eta>a.now)){l.list.push(token);continue}
   if(p&&!p.arrived){l.missed.push(token);l.skips++;continue}
   l.list[0]=token

@@ -16,7 +16,7 @@ This SRP prototype uses simulated tokens only. All visitors share one demo queue
 
 ## Booking and timing
 
-Online booking opens at 8 AM India time for the current day. Staff should select Start new day before opening if patients remain from a previous session. An empty, finished queue resets automatically on the next day. The planned start is 9 AM. The first Next records the actual start separately for each room. Start new day after 9 AM uses the current minute as a new planning baseline.
+Same-day online booking runs from 8 AM to 8 PM IST, subject to remaining slots. Staff should select Start new day before opening if patients remain from a previous session. An empty, finished queue resets automatically on the next day. The planned start is 9 AM. The first Next records the actual start separately for each room. New slots always count from 9 AM IST, even after a late reset. Token N starts at 9 AM plus (N − 1) times the room’s current average. At five minutes, A006 is 9:25 AM and A132 is 7:55 PM. The preferred list and No preference both skip past times and slots that would finish after 8 PM. Existing bookings retain their numbers and times. Closing online intake does not interrupt ongoing consultations.
 
 The initial split reserves odd numbers for walk-ins and even numbers for online patients. Staff can change the walk-in share per room in 10% steps from 10% to 90%. Existing tokens keep their numbers. Unfilled reservations never block the doctor. No preference picks the first available online slot. A preferred time holds that slot and prevents an early call. A late start can shift the estimated visit. The service checks occupancy again at booking. Simultaneous requests are resolved using server arrival time.
 

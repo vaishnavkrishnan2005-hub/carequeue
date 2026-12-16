@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {fresh,handle} from './src/service.ts'
-import {estimate} from './src/queue.ts'
+import {estimate,slots} from './src/queue.ts'
 const sha=k=>createHash('sha256').update(k).digest('hex')
 function setup(seed=true,start=100000){
  const sqlite=new DatabaseSync(':memory:')
@@ -415,4 +415,54 @@ test('adjustable split, late hold, arrival, cancellation and start from ESP32',a
  assert.deepEqual(step.rooms[0].list,['A004','A002'])
  const arrived=await call('','arrive',{id,value:{token:'A002'}})
  assert.ok(arrived.queue.lines[0].session.places.A002.arrived)
+})
+
+test('09:00 IST grid survives a late reset and respects the current room average',async()=>{
+ const {call,tick}=setup(null,openAt)
+ const day=(await call()).queue
+ assert.equal(slots(day.lines[0],0).find(x=>x.token==='A006').at,openAt+85*min)
+ tick(203*min)
+ const reset=(await call('staff','reset')).queue
+ const available=slots(reset.lines[0],0)
+ assert.deepEqual(available[0],{token:'A030',index:30,at:openAt+205*min})
+ assert.equal(available.at(-1).token,'A132')
+ assert.equal(available.at(-1).at,openAt+715*min)
+ const params={epoch:reset.epoch,round:reset.round,changes:reset.lines[0].changes}
+ const changed=await call('staff','duration',{...params,value:2})
+ const fast=slots(changed.queue.lines[0],0)
+ assert.equal(fast[0].token,'A074')
+ assert.equal(fast[0].at,openAt+206*min)
+ assert.equal(fast.at(-1).token,'A330')
+ const id=randomUUID()
+ await call('','book',{...params,id});tick(1100)
+ assert.equal((await call('','book',{...params,id})).ticket,'A074')
+})
+test('last five-minute slot ends at 20:00 IST and both booking routes reject 23:23',async()=>{
+ const {call,tick}=setup(null,openAt+714*min)
+ const id=randomUUID()
+ await call('','book',{id})
+ tick(1100)
+ assert.equal((await call('','book',{id})).ticket,'A132')
+ await call('','book',{},409)
+ tick(6*min-1100)
+ assert.equal((await call()).booking,false)
+ await call('','book',{r:1},409)
+ tick(203*min)
+ const state=await call()
+ for(const [r,l] of state.queue.lines.entries()){
+  assert.deepEqual(slots(l,r),[])
+  await call('','book',{r},409)
+  await call('','book',{r,value:openAt+929*min},409)
+ }
+ assert.equal((await call('','book',{id})).ticket,'A132')
+})
+test('a new average does not reassign a booked time or token',async()=>{
+ const {call,tick}=setup(null,openAt)
+ const value=openAt+90*min+5*min
+ const id=randomUUID()
+ await call('','book',{id,value});tick(1100)
+ assert.equal((await call('','book',{id})).ticket,'A008')
+ const l=(await call('staff','duration',{value:1})).queue.lines[0]
+ assert.ok(!slots(l,0).some(x=>x.token==='A008'||x.at===value))
+ assert.equal(l.session.places.A008.at,value)
 })

@@ -1,6 +1,6 @@
 // CareQueue prototype. A single optimistic transaction serializes all room changes.
 // This module runs only on the queue service. No credentials are built into Pages.
-import {initial,update,slots,schedule,midnight,minute} from './queue.ts'
+import {initial,update,slots,schedule,midnight,minute,bookingOpen,openForBooking,clinicEnd,clock} from './queue.ts'
 type Role='guest'|'staff'|'doctor'|'counter'
 import {control,doctorKeys,sync,link,canBook,changeMode,last,cap,type Doc} from './hub.ts'
 export const fresh=(now?:number):Doc=>({schema:3,q:now===undefined?initial():schedule(initial(),now),pending:[],tickets:{},ops:{},devices:{},burst:[]})
@@ -107,7 +107,8 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
 
    }
    if(op==='book'&&l.session){
-    if(now<midnight(now)+480*minute)return err('Online booking opens at 8:00 AM IST.')
+    if(now<midnight(now)+bookingOpen*minute)return err('Online booking opens at 8:00 AM IST.')
+    if(!openForBooking(now))return err('Online booking closed at '+clock(midnight(now)+clinicEnd*minute)+' IST. Reopens at 8:00 AM.')
     if(midnight(now)!==l.session.day)return err('Waiting for staff to start the new day.')
     if(q.mode==='desk'){
      const open=slots(l,r)
@@ -204,7 +205,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  // placing a new booking. No sequential token lookup can claim a receipt.
  const ref=role==='guest'&&validKey(b.lookup)&&b.lookupRound===state.round?'guest-'+b.lookup:''
  const receipt=ref?(d.tickets[ref]||(d.pending.some(p=>p.key===ref)?'pending':'missing')):undefined
- return reply({control:staff?control(d,now):undefined,cancelling:d.withdraw?.map(w=>w.token)||[],queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now),handover:!!d.hub?.drain})
+ return reply({control:staff?control(d,now):undefined,cancelling:d.withdraw?.map(w=>w.token)||[],queue,ticket,staff,devices,receipt,link:link(d,now),booking:canBook(d,now)&&(!state.lines[0].session||openForBooking(now)&&state.lines[0].session.day===midnight(now)),handover:!!d.hub?.drain})
 }
 export async function handle(req:Request,env:any,clock=Date.now){
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type'}})
