@@ -3,8 +3,10 @@ import {initial,where,type State} from './queue'
 const endpoint='https://carequeue-srp-live.grainycurl9.chatgpt.site/api/queue'
 const delay=(ms:number)=>new Promise(ok=>setTimeout(ok,ms))
 const refId=()=>crypto.randomUUID()
-const read=(k:string)=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
-const save=(k:string,v:any)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+let testing=new URLSearchParams(location.search).get('test')==='1'
+const storageKey=(k:string)=>testing?'rehearsal.'+k:k
+const read=(k:string)=>{try{return JSON.parse(localStorage.getItem(storageKey(k))||'null')}catch{return null}}
+const save=(k:string,v:any)=>{try{localStorage.setItem(storageKey(k),JSON.stringify(v))}catch{}}
 const trackKey='carequeue.patient.tracked'
 const proof=(round:number,id:string)=>'carequeue.receipt.'+round+'.'+id
 const patient=(q:State)=>{
@@ -16,7 +18,7 @@ async function send(data:any){
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8500)
  try{
   const res=await fetch(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',
-   headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(data),signal:ctl.signal,cache:'no-store'})
+   headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({test:testing,...data}),signal:ctl.signal,cache:'no-store'})
   const body=await res.json()
   if(!res.ok)throw Object.assign(Error(body.error||'Please try again.'),{code:res.status})
   if(!body.pending&&!body.queue)throw Error()
@@ -104,6 +106,29 @@ export function useQueue(){
   window.addEventListener('pointerdown',activity);window.addEventListener('keydown',activity)
   return ()=>{stopped=true;clearTimeout(timer);window.removeEventListener('focus',poll);document.removeEventListener('visibilitychange',poll);window.removeEventListener('pointerdown',activity);window.removeEventListener('keydown',activity)}
  },[])
+ async function switchClock(minutes:number|null,restart=false){
+  if(current.current||!key.current)return
+  current.current=true;setBusy(true);say('')
+  const sid=session.current
+  try{
+   const test=minutes!==null
+   const out=await send({op:test?'clock':'state',test,value:minutes,restart,round:ref.current.round,key:key.current})
+   if(sid!==session.current||!out.staff)return
+   // Ignore poll responses from the previous queue, including higher revisions.
+   session.current++
+   if(test!==testing){
+    const url=new URL(location.href)
+    if(test)url.searchParams.set('test','1')
+    else url.searchParams.delete('test')
+    history.replaceState(null,'',url)
+    testing=test
+    ready.current=false;ref.current=initial();ratings.current={}
+    withdrawal.current=null;setPending(false);sessionStorage.removeItem('cq-last')
+   }
+   accept(out,++counter.current)
+  }catch(e:any){if(sid===session.current)failure(e)}
+  finally{current.current=false;setBusy(false)}
+ }
  async function change(op:string,r=0,value:any=null){
   if(op==='select'){select(value);return}
   if(current.current&&op==='halt'&&key.current){
@@ -160,5 +185,5 @@ export function useQueue(){
   }catch(e:any){if(ticket&&e.code===409)save(requestKey+'.'+op,null);if(sid===session.current)failure(e)}
   finally{current.current=false;setBusy(false)}
  }
- return {cancelling,owned:!!read(proof(queue.round,queue.sel)),queue,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded:ready.current,clearNotice:()=>say('')}
+ return {testing,switchClock,cancelling,owned:!!read(proof(queue.round,queue.sel)),queue,change,hub,pendingBook,staff,devices,logout,connection,notice,busy,loaded:ready.current,clearNotice:()=>say('')}
 }

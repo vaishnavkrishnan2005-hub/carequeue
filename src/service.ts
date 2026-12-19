@@ -218,11 +218,19 @@ export async function handle(req:Request,env:any,clock=Date.now){
  if(!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>2048)return err('Bad request.',400)
  const role=await identify(b.key,env)
  if(!role)return err('Access code rejected.',403)
+ // The shared rehearsal queue has its own receipts, clock and revision.
+ // Never route hardware traffic to the rehearsal document.
+ const test=b.test===true, rowId=test?2:1
+ const setting=b.op==='clock'
+ if(setting&&(!test||role!=='staff'))return err('Staff test access required.',403)
+ if(test&&(role==='counter'||role==='doctor'||b.op==='mode'))return err('Hardware uses real time only.',403)
+ if(setting&&(!Number.isInteger(b.value)||b.value<0||b.value>=1440))return err('Choose a valid time.',400)
  const db=env.DB
  for(let attempt=0;attempt<12;attempt++){
-  const row=await db.prepare('SELECT revision,doc FROM queues WHERE id=1').first()
-  const now=clock()
-  const d:Doc=row?JSON.parse(row.doc):fresh(now)
+  const row=await db.prepare('SELECT revision,doc FROM queues WHERE id='+rowId).first()
+  const real=clock()
+  const d:Doc & {offset?:number}=row?JSON.parse(row.doc):fresh(real)
+  let now=real+(test?d.offset||0:0)
   let dirty=!row
   // Expire the previous day's receipts and pending work atomically.
   // An offline master must sync its journal before a new day can start.
@@ -240,18 +248,33 @@ export async function handle(req:Request,env:any,clock=Date.now){
   if(!d.schema&&d.q.mode==='desk'){
    schedule(d.q,now);d.schema=3;d.q.version++;dirty=true
   }
+  if(setting){
+   // Set a running IST clock. Changing it never rewinds completed visits.
+   if(b.restart===true){
+    const q=schedule(update(d.q,'reset'),now,d.q.lines.map(l=>l.session!.share))
+    Object.assign(d,fresh(),{q})
+   }else{
+    if(b.round!==d.q.round)return err('Refresh the test queue first.')
+    if(d.pending.length)return err('Finish the pending booking before changing time.')
+    d.q.version++
+   }
+   now=midnight(now)+b.value*minute
+   d.offset=now-real
+   d.burst=[]
+   dirty=true
+  }
   for(const l of d.q.lines)if(l.session){
    l.session.now=now
    if(d.q.mode==='desk'&&!l.list.length)l.list=['']
   }
   dirty=mature(d,now)||dirty
   let result:Response
-  try{result=apply(d,b,role,now,()=>{dirty=true})}
+  try{result=apply(d,setting?{op:'state'}:b,role,now,()=>{dirty=true})}
   catch(e){return err(e instanceof Error?e.message:'Invalid queue request.')}
   if(!dirty)return result
   // Only a writer still looking at the same database revision may commit.
-  const stmt=row?db.prepare('UPDATE queues SET doc=?,revision=revision+1 WHERE id=1 AND revision=?').bind(JSON.stringify(d),row.revision):
-    db.prepare('INSERT OR IGNORE INTO queues(id,revision,doc) VALUES (1,1,?)').bind(JSON.stringify(d))
+  const stmt=row?db.prepare('UPDATE queues SET doc=?,revision=revision+1 WHERE id='+rowId+' AND revision=?').bind(JSON.stringify(d),row.revision):
+    db.prepare('INSERT OR IGNORE INTO queues(id,revision,doc) VALUES ('+rowId+',1,?)').bind(JSON.stringify(d))
   if((await stmt.run()).meta.changes===1)return result
  }
  return err('Busy. Please retry.',503)

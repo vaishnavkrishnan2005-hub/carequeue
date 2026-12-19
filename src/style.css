@@ -300,7 +300,7 @@ nav{justify-self:center}nav button{width:auto;padding:0 15px}
 .row,.spread,.letters,.device-head,.place,.auto,.bar,summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .spread,.device-head{justify-content:space-between}
 .row{margin-top:14px}.intro .row,.spread .row,.row.place{margin:0}
-button.primary,button.soft,select,input[type=number]{border:1px solid #d4e4e4;background:white;color:#165b59;border-radius:11px;min-height:42px;padding:7px 13px;font:600 .94rem "DM Sans",sans-serif;max-width:100%}
+button.primary,button.soft,select,input[type=time],input[type=number]{border:1px solid #d4e4e4;background:white;color:#165b59;border-radius:11px;min-height:42px;padding:7px 13px;font:600 .94rem "DM Sans",sans-serif;max-width:100%}
 select{cursor:pointer;padding-right:30px;appearance:none;background:white url("data:image/svg+xml,%3Csvg width='16' height='16' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 6L8 10L12 6' fill='none' stroke='%23165b59' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 9px center}
 input[type=number]{width:74px;padding-inline:9px;margin:0 5px}
 button.primary,.soft[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}

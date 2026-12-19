@@ -57,3 +57,9 @@ g++ -std=c++17 -Wall -Wextra -Werror hardware/tests/queue.cpp -o queue-test
 The server runs separately from GitHub Pages. The [Worker adapter](server/worker.ts) routes /api/queue to [service.ts](src/service.ts), which imports [queue.ts](src/queue.ts) and [hub.ts](src/hub.ts). Its DB binding uses [schema.sql](server/schema.sql). STAFF_HASH and COUNTER_HASH are SHA-256 hex digests of separate private codes for the staff form and ESP32 sync respectively. The legacy DOCTOR_HASH grants no queue access. Room keys stay on the paired boards. Never put real credentials into the public site or repository.
 
 Staff authorization and control mode are checked on the server. Public responses exclude visit history, device details, feedback, other booking references and command history. Conditional writes check the database revision. The service tracks the owning ESP32, control session and last acknowledged action to avoid duplicate changes. For self-hosting, update the allowed origin in service.ts and the service addresses in local.ts and Master.h, create the database, provision your own keys and deploy the server separately. Publishing to GitHub alone only updates the frontend.
+
+### Test bookings after hours
+
+Sign in to Staff, choose a time in **Test clock** and press **Start new test**. This resets the shared test queue only. Open **Open test patient view** on a second tab or share that link with your phone. Try booking at 8 AM, confirming arrival at 8:45 and calling the first patient at 9. The clock runs normally between changes. **Set time** keeps existing bookings and does not undo past actions. The visit timer still simulates consultation length separately.
+
+**Return to real time** switches that tab back to the regular queue. Test links continue using the separate rehearsal queue. The test clock affects all rooms on test links, never the ESP boards or the normal patient URL.
