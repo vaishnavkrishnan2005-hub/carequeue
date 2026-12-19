@@ -10,7 +10,7 @@ This SRP prototype uses simulated tokens only. All visitors share one demo queue
 
 1. Sign in as staff. **Start new day** clears all three rooms after confirmation. Use it only when everyone has finished. Opening a browser or restarting a board preserves the shared queue.
 2. The waiting-room screen shows A000, B000 and C000 until each doctor presses Next. In Room 04 issue a walk-in for A001, book online with No preference for A002 and confirm arrival on the booking device.
-3. Press Next or Start consultation to call A001. Advance again for A002. Test automatic announcements on Display, using Test sound once if the browser requires a gesture. Manual Announce remains available.
+3. Start consultation opens the room without calling or skipping anyone. Press Call next token to call A001. On a connected doctor board, press Next once to start, then again to call. An online patient can check in even after the call. Staff can also confirm presence. Mark absent or advance past an unanswered call to mark it missed. Advancing after check-in completes the visit. Test automatic announcements on Display, using Test sound once if the browser requires a gesture. Manual Announce remains available.
 4. Connect the updated ESP32 and ESP8266. Try pressing Next at the desk and on the board together. Confirm that the queue advances once. Disconnect the ESP8266 and wait about 12–16 seconds. The desk should now skip the one-second wait.
 5. To demonstrate local operation, choose **Prepare for offline use** while online. Wait for the ESP32 to sync before disconnecting the internet. Restore connectivity, let it sync and select **Resume automatic control**.
 
@@ -32,7 +32,7 @@ Only with offline protection enabled, if the ESP32 loses internet after activati
 
 **Estimated wait = people ahead × average visit length − elapsed time on the current visit + remaining break.**
 
-Elapsed time is capped at one average and is subtracted only when someone is ahead. Staff advance the simulation clock with +1 min or a completed visit. Automatic mode uses the rounded mean of the last five durations, starting with example values. Manual mode accepts 1 to 30 minutes. Completed visits show zero. Missed and halted tokens have no active estimate. Waiting time recorded in Insights excludes time on the missed list. The display is an estimate for a demonstration.
+Elapsed time is capped at one average and is subtracted only when someone is ahead. The connected visit timer measures whole minutes while a checked-in token is being served, excluding breaks and halts. The test clock can simulate elapsed time. Automatic mode uses the configured estimate until the first completion, then averages up to five recent completed visits in that room, rounded to minutes. Each visit counts for 1 to 30 minutes. Missed calls are excluded. Manual mode accepts 1 to 30 minutes. Completed visits show zero. Missed and halted tokens have no active estimate. Waiting time recorded in Insights excludes time on the missed list. The display is an estimate for a demonstration.
 
 ## Hardware and software
 

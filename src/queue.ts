@@ -1,7 +1,7 @@
 export const rooms=['04','05','06'], clinics=['General Medicine','General Medicine','ENT']
 export const ids=(prefix:string,start:number,count:number)=>Array.from({length:count},(_,i)=>prefix+String(start+i).padStart(3,'0'))
 function line(list:string[],minutes:number){
- return {session:undefined as Session|undefined,list,minutes,halted:false,call:0,changes:0,automatic:false,elapsed:0,delay:0,missed:[] as string[],done:[] as string[],history:[minutes-1,minutes+1,minutes,minutes-1,minutes+1],skips:0,returns:0}
+ return {session:undefined as Session|undefined,list,minutes,halted:false,call:0,changes:0,automatic:false,elapsed:0,delay:0,missed:[] as string[],done:[] as string[],history:[] as number[],skips:0,returns:0}
 }
 export function initial(){
  return {version:0,floor:[0,0,0],epoch:0,mode:"desk",round:0,source:{} as Record<string,string>,sel:'',lines:[line([],5),line([],4),line([],7)],ratings:{} as Record<string,number>,
@@ -11,7 +11,7 @@ export type State=ReturnType<typeof initial>
 export type Line=State['lines'][number]
 export const all=(l:Line)=>[...l.list,...l.missed,...l.done].filter(Boolean)
 export const where=(s:State,id:string)=>s.lines.findIndex(l=>all(l).includes(id))
-export const avg=(l:Line)=>l.automatic?Math.round(l.history.reduce((a,b)=>a+b,0)/l.history.length):l.minutes
+export const avg=(l:Line)=>l.automatic&&l.history.length?Math.round(l.history.reduce((a,b)=>a+b,0)/l.history.length):l.minutes
 export function estimate(l:Line,id:string){
  const i=id?l.list.indexOf(id):-1
  const ahead=i>0&&!l.list[0]?i-1:i
@@ -62,8 +62,13 @@ export function update(prev:State,type:string,r=0,value:any=null,preferred=0,cho
   if(l.delay){pass(1,true);l.delay--}
   else if(l.elapsed<30){pass(1);l.elapsed++}
  }
+ // The first Next opens a connected room, without examining the waiting list.
+ if(type==='next'&&l.session&&s.mode==='desk'){
+  if(!l.session.started){l.session.started=l.session.now;type='start'}
+  else if(id&&l.session.places[id]?.arrived===false)type='miss'
+ }
  if(type==='next'&&id&&!l.delay){
-  const duration=Math.max(l.elapsed,limit(value||l.elapsed||avg(l)))
+  const duration=Math.max(l.elapsed,limit(value||l.elapsed||(l.automatic&&l.session&&s.mode==='desk'?1:avg(l))))
   pass(duration-l.elapsed)
   l.history=[...l.history.slice(-4),duration]
   s.visits.push({id,room:r,duration,wait:s.waited[id]||0,predicted:s.predictions[id]})
@@ -77,7 +82,11 @@ export function update(prev:State,type:string,r=0,value:any=null,preferred=0,cho
  if(type==='move'&&r<2&&l.list.indexOf(value)>0){l.list.splice(l.list.indexOf(value),1);s.lines[1-r].list.push(value)}
  if(l.session&&s.mode==='desk'){
   const a=l.session
-  if(type==='next'||type==='miss')callReady(l)
+  if(type==='next'||type==='miss'){
+   callReady(l)
+   a.timerAt=a.now
+  }
+  if(['resume','unhalt'].includes(type)||type==='tick'&&prev.lines[r].delay)a.timerAt=a.now
   if(type==='recall'||type==='return'){
    const p=a.places[value]
    if(p){p.arrived=true;p.eta=0;p.fixed=false}
@@ -106,7 +115,7 @@ export const openForBooking=(now:number)=>{
 }
 export const clock=(t:number)=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'})
 type Place={index:number,at:number,baseline?:number,fixed:boolean,arrived:boolean,eta:number,tries:number}
-type Session={day:number,now:number,started:number,anchor:number,share:number,step:number,through:number,places:Record<string,Place>}
+type Session={timerAt?:number,day:number,now:number,started:number,anchor:number,share:number,step:number,through:number,places:Record<string,Place>}
 export function schedule(s:State,now:number,shares=[50,50,50]){
  const day=midnight(now)
  for(const [r,l] of s.lines.entries()){
@@ -150,7 +159,7 @@ export function expected(l:Line,id:string){
  // Empty reservations do not count as patients. Before opening, count
  // actual patients from 09:00 IST. A preferred time remains a lower bound.
  const opening=midnight(a.now)+clinicStart*minute
- const live=Math.max(a.now,opening)+(Math.max(0,waiting*avg(l)-l.elapsed)+l.delay)*minute
+ const live=Math.max(a.now,opening)+(Math.max(0,waiting*avg(l)-Math.min(avg(l),l.elapsed))+l.delay)*minute
  const delay=Math.max(0,(a.started||a.now)-(p.baseline??a.anchor))
  const planned=p.at+delay
  return Math.max(live,p.eta,p.fixed?planned:0)
@@ -182,7 +191,6 @@ function callReady(l:Line){
   const p=a.places[token]
   const due=p?.fixed?p.at+Math.max(0,a.started-(p.baseline??a.anchor)):0
   if(l.list[0]||due>a.now||(!p?.arrived&&p?.eta>a.now)){l.list.push(token);continue}
-  if(p&&!p.arrived){l.missed.push(token);l.skips++;continue}
   l.list[0]=token
   a.through=Math.max(a.through,p?.index||0)
  }

@@ -71,13 +71,14 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  if(op==='arrive'||op==='late'){
   const t=value?.token
   if(b.round!==q.round||!validKey(id)||typeof t!=='string'||(!staff&&d.tickets[key]!==t))return err('Use your booking device.',403)
-  if(!l.session||q.mode!=='desk'||(l.list.indexOf(t)<1&&!l.missed.includes(t)))return err('Check your current status.')
+  if(!l.session||q.mode!=='desk'||((l.list.indexOf(t)<1&&!l.missed.includes(t))&&!(op==='arrive'&&t===l.list[0])))return err('Check your current status.')
   const p=l.session.places[t]
   if(!p)return err('Token unavailable.')
   if(op==='late'){
    if(p.arrived||p.tries>=2||![5,10,15,30].includes(value.minutes))return err('Check your arrival time.')
    p.eta=now+value.minutes*minute;p.tries++
   }else{
+   if(t===l.list[0]&&!p.arrived){l.session.timerAt=now;l.changes++}
    p.arrived=true;p.eta=0
    if(l.missed.includes(t))d.q=update(q,'return',r,t)
   }
@@ -200,7 +201,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
  const ticket=op==='issue'||op==='book'?d.tickets[key]:undefined
  // Patients need order and timing, never visits, feedback, control logs or keys.
  const queue=staff?state:{...state,sel:'',source:{},visits:[],ratings:{},waited:{},predictions:{},
-   lines:state.lines.map(({history,skips,returns:back,...line})=>({...line,history:[Math.round(history.reduce((a,b)=>a+b,0)/history.length)],skips:0,returns:0}))}
+   lines:state.lines.map(({history,skips,returns:back,...line})=>({...line,history:history.length?[Math.round(history.reduce((a,b)=>a+b,0)/history.length)]:[],skips:0,returns:0}))}
  const devices=staff?Object.fromEntries(Object.entries(d.devices).map(([name,v])=>[name,{online:now-v.seen<16000,backup:v.backup}])):undefined
  // Requests that lost their HTTP response can check the reference without
  // placing a new booking. No sequential token lookup can claim a receipt.
@@ -229,7 +230,7 @@ export async function handle(req:Request,env:any,clock=Date.now){
  for(let attempt=0;attempt<12;attempt++){
   const row=await db.prepare('SELECT revision,doc FROM queues WHERE id='+rowId).first()
   const real=clock()
-  const d:Doc & {offset?:number}=row?JSON.parse(row.doc):fresh(real)
+  const d:Doc & {offset?:number,measured?:boolean}=row?JSON.parse(row.doc):fresh(real)
   let now=real+(test?d.offset||0:0)
   let dirty=!row
   // Expire the previous day's receipts and pending work atomically.
@@ -240,13 +241,18 @@ export async function handle(req:Request,env:any,clock=Date.now){
    q.lines.forEach((l,i)=>{
     const old=previous.lines[i]
     l.halted=old.halted
-    l.minutes=old.minutes;l.automatic=old.automatic;l.history=old.history
+    l.minutes=old.minutes;l.automatic=old.automatic
    })
    delete d.deskCommands;delete d.withdraw;delete d.physical;delete d.auto
    Object.assign(d,fresh(),{q,archive:previous});dirty=true
   }
   if(!d.schema&&d.q.mode==='desk'){
    schedule(d.q,now);d.schema=3;d.q.version++;dirty=true
+  }
+  // Migrate earlier demo queues without treating sample averages as real visits.
+  if(!d.measured){
+   d.q.lines.forEach((l,i)=>{l.history=d.q.visits.filter(v=>v.room===i).slice(-5).map(v=>v.duration)})
+   d.measured=true;dirty=true
   }
   if(setting){
    // Set a running IST clock. Changing it never rewinds completed visits.
@@ -264,7 +270,18 @@ export async function handle(req:Request,env:any,clock=Date.now){
    dirty=true
   }
   for(const l of d.q.lines)if(l.session){
-   l.session.now=now
+   const a=l.session
+   a.now=now
+   // Count whole minutes from check-in or call, excluding breaks and halts.
+   // Polls are read-only. The next write persists both elapsed and its anchor.
+   if(d.q.mode==='desk'&&l.list[0]&&a.places[l.list[0]]?.arrived&&!l.halted&&!l.delay){
+    if(!a.timerAt||a.timerAt>now){a.timerAt=now;dirty=true}
+    const delta=Math.floor((now-a.timerAt)/minute)
+    const added=Math.min(30-l.elapsed,delta)
+    if(added)for(const t of l.list.slice(1))d.q.waited[t]=(d.q.waited[t]||0)+added
+    l.elapsed+=added
+    a.timerAt+=delta*minute
+   }
    if(d.q.mode==='desk'&&!l.list.length)l.list=['']
   }
   dirty=mature(d,now)||dirty

@@ -108,8 +108,8 @@ function Progress({l,id}:any){
  {l.missed.includes(id)&&<p className="tracking">{id} is on the missed list. Staff can restore it.</p>}
  <details><summary><Calculator/> How it’s calculated <ChevronDown/></summary>
  {e.status==='halted'?<p>Estimates resume when the doctor restarts the queue.</p>:e.status==='missed'?<p>There is no estimate until the token rejoins.</p>:e.status==='done'?<p>Completed consultations have no waiting time.</p>:<><p>Count everyone ahead in service order, including the current patient. Subtract time already spent on the current visit, then add the remaining break.</p>
-  {l.session&&!l.session.started||l.session?.places[id]?.fixed?<p>Estimates start at 9 AM and count patients ahead. A preferred time can move your call later. The doctor’s first call sets the actual start.</p>:<h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>}
- <p>{l.automatic?'The mean of the last five consultation lengths is rounded to the nearest minute.':'Staff set the average consultation time.'} Staff update visit progress with the visit timer. Actual visits can take longer.</p></>}
+  {l.session&&!l.session.started||l.session?.places[id]?.fixed?<p>Estimates start at 9 AM and count patients ahead. A preferred time can move your call later. The doctor starts the session before calling anyone.</p>:<h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>}
+ <p>{l.automatic?'After the first completed visit, the average uses up to five recent visits, rounded to the nearest minute.':'Staff set the average consultation time.'} Staff update visit progress with the visit timer. Actual visits can take longer.</p></>}
  </details></section>
 }
 function Board({s,g,stale}:any){
@@ -179,7 +179,7 @@ function App(){
  const dialog=useRef<HTMLDialogElement>(null)
  const id=s.sel,room=Math.max(0,where(s,id)),a=s.lines[room],l=s.lines[r],e=estimate(a,id),info=summary(a,id,room,g)
  const ap=a.session,place=ap?.places[id],when=expected(a,id),arrival=when-15*minute
- const canCheck=!!(owned&&place&&!place.arrived&&!hardware&&(a.list.indexOf(id)>0||a.missed.includes(id)))
+ const canCheck=!!(owned&&place&&!place.arrived&&!hardware&&(a.list.indexOf(id)>=0||a.missed.includes(id)))
  const due=canCheck&&!!ap&&ap.now>=arrival&&ap.now>=place!.eta
  const prompt=useRef<HTMLDivElement>(null)
  const notified=useRef('')
@@ -192,6 +192,7 @@ function App(){
   navigator.vibrate?.([140,70,140])
  },[due,view,id,busy,stale,place?.tries,s.version,ap?.now])
  const beforeClinic=!!l.session&&l.session.now<midnight(l.session.now)+clinicStart*minute
+ const awaiting=!!l.list[0]&&l.session?.places[l.list[0]]?.arrived===false
  const current=l.list[0],live=!!current&&!l.delay&&!l.halted,m=slider??avg(l)
  const restricted=view===1||view===4
  const previousRound=useRef(s.round)
@@ -258,17 +259,17 @@ function App(){
  <p>{['Book a token to see your waiting time. If you already have one, use the kiosk to check it.','കാത്തിരിപ്പ് സമയം അറിയാൻ ടോക്കൺ എടുക്കുക അല്ലെങ്കിൽ നിലവിലുള്ളത് തിരഞ്ഞെടുക്കുക.','प्रतीक्षा समय देखने के लिए टोकन बुक करें या अपना टोकन चुनें।'][g]}</p></>:<>
  <div className="hero-label"><Clock3/>{waiting?info.title:missing||a.halted?id:e.wait+' '+unit[g]}</div>
  {waiting?<div className="big-time">{e.wait}<span>{unit[g]}</span></div>:<div className="callout">{info.title}</div>}
- <p>{waiting&&ap&&!ap.started?'Consultation not started. Times are estimates until the doctor calls the first patient.':info.msg}</p></>}</div></section>
- {id&&ap&&place&&(waiting||missing||a.halted)&&<section className="card panel arrival">
+ <p>{waiting&&ap&&!ap.started?'Consultation not started. Times are estimates until the doctor starts the session.':info.msg}</p></>}</div></section>
+ {id&&ap&&place&&(waiting||missing||a.halted||canCheck)&&<section className="card panel arrival">
  <div className="spread"><h2>{ap.started?'Consultation started · '+clock(ap.started):'Consultation not started'}</h2><strong>{place.arrived?'Checked in':missing?'Missed turn':place.eta>ap.now?'On the way':'Awaiting check-in'}</strong></div>
- {!missing&&!a.halted&&<div className="times"><div>Expected consultation · IST<b>{clock(when)}</b></div><div>Recommended arrival<b>{arrival<=ap.now?'Now':clock(arrival)}</b></div></div>}
+ {waiting&&!a.halted&&<div className="times"><div>Expected consultation · IST<b>{clock(when)}</b></div><div>Recommended arrival<b>{arrival<=ap.now?'Now':clock(arrival)}</b></div></div>}
  {place.fixed&&!missing&&<p>Preferred time · {clock(place.at)} IST</p>}
  {canCheck&&<div ref={prompt} className={due?'prompt':''} role="status"><h3>{missing?'Arrived? Rejoin with your original token': ['Have you arrived at the hospital?','ആശുപത്രിയിൽ എത്തിയോ?','क्या आप अस्पताल पहुँच गए हैं?'][g]}</h3>
  {place.eta>ap.now&&<p>Expected arrival · {clock(place.eta)}. Confirm when you arrive.</p>}
  <div className="row"><button className="primary" disabled={busy||stale} onClick={async()=>{if(await change('arrive',room,{token:id}))L('')}}><Check/>{['Yes, I’ve arrived','എത്തി','हाँ, पहुँच गया'][g]}</button>
- {!missing&&place.tries<2&&<button className="soft" onClick={()=>L(late===id?'':id)}>{['No, I’m on my way','വഴിയിലാണ്','रास्ते में हूँ'][g]}</button>}
- {cancelButton(id)}</div>
- {late===id&&!missing&&place.tries<2&&<><p>How much longer will you take to arrive?</p><div className="row">{[5,10,15,30].map(minutes=><button className="soft" key={minutes} disabled={busy||stale} onClick={async()=>{if(await change('late',room,{token:id,minutes}))L('')}}>{minutes} {unit[g]}</button>)}</div></>}
+ {waiting&&place.tries<2&&<button className="soft" onClick={()=>L(late===id?'':id)}>{['No, I’m on my way','വഴിയിലാണ്','रास्ते में हूँ'][g]}</button>}
+ {(waiting||missing)&&cancelButton(id)}</div>
+ {late===id&&waiting&&place.tries<2&&<><p>How much longer will you take to arrive?</p><div className="row">{[5,10,15,30].map(minutes=><button className="soft" key={minutes} disabled={busy||stale} onClick={async()=>{if(await change('late',room,{token:id,minutes}))L('')}}>{minutes} {unit[g]}</button>)}</div></>}
  <p>{due?'Please confirm now. ':''}If you miss your call, check in here to rejoin. Keep this page open for reminders.</p></div>}
  </section>}
  {id&&<><div className="metrics">{[a.halted?'Halted':a.delay?'Break':a.list[0]||'—',id,missing?'—':e.ahead].map((value,i)=><Card key={i} label={labels[g][i]} value={value} i={i}/>)}</div>
@@ -305,12 +306,13 @@ function App(){
  <p>Room {rooms[r]} · The first time slot is reserved for walk-ins. Token numbers follow booking order. Changes affect only unbooked slots. Next calls the first eligible patient. Empty slots are skipped.</p></section>}
  <div className="staff-controls"><section className="call-panel">
  <div className="current-row"><div><div className="hero-label"><Radio/>{l.halted?'Emergency halt':l.delay?'On break':l.session&&!l.session.started?'Awaiting doctor':'Now serving'}</div><strong>{l.delay?l.delay+' min':current||(l.session&&!l.session.started?'ABC'[r]+'000':'Idle')}</strong></div><div className="up-next">Next up<b>{l.list[1]||'—'}</b></div></div>
- <button className="call-button" disabled={l.halted||beforeClinic||!current&&!l.session} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':beforeClinic?'Starts at 9:00 AM':l.delay?'Resume queue':!current?l.session&&!l.session.started?'Start consultation':'Call next token':l.list.length===1?'Finish queue':'Call next token'}</button>
- <div className="row sub"><button disabled={!live} onClick={()=>{action('miss');U('')}}>Mark absent</button><button disabled={!live} onClick={async()=>{if(await action('repeat'))N('Repeat sent for '+current)}}>Repeat</button><button disabled={!current||l.halted} onClick={()=>action('tick')}>+1 min</button></div></section>
+ <button className="call-button" disabled={l.halted||beforeClinic||!current&&!l.session} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':beforeClinic?'Starts at 9:00 AM':l.delay?'Resume queue':!current?l.session&&!l.session.started?'Start consultation':'Call next token':l.list.length===1?awaiting?'End unanswered call':'Finish queue':'Call next token'}</button>
+ {awaiting&&<div className="row"><button className="soft" onClick={()=>action('arrive',{token:current})}>Check in {current}</button><span>Calling next before check-in marks this token missed.</span></div>}
+ <div className="row sub"><button disabled={!live} onClick={()=>{action('miss');U('')}}>Mark absent</button><button disabled={!live} onClick={async()=>{if(await action('repeat'))N('Repeat sent for '+current)}}>Repeat</button><button disabled={!current||l.halted||awaiting} onClick={()=>action('tick')}>+1 min</button></div></section>
  <section className="card duration"><h2><Timer/>Average consultation</h2>
  <div className="stepper"><button aria-label="Decrease average" disabled={l.halted||m<=1} onClick={()=>action('duration',m-1)}><Minus/></button><output>{m} <span>min</span></output><button disabled={l.halted||m>=30} aria-label="Increase average" onClick={()=>action('duration',m+1)}><Plus/></button></div>
  <input type="range" disabled={l.halted} min="1" max="30" aria-label="Average minutes" value={m} onChange={ev=>setSlider(+ev.target.value)} onPointerUp={ev=>{action('duration',+ev.currentTarget.value);setSlider(null)}} onKeyUp={ev=>{if(slider!==null){action('duration',slider);setSlider(null)}}} onBlur={()=>setSlider(null)} style={{backgroundSize:(m-1)*100/29+'% 5px,100% 5px'}}/>
- <label className="auto"><input type="checkbox" disabled={l.halted} checked={l.automatic} onChange={()=>action('auto')}/>Auto average · last 5 visits</label><p>{l.history.join(' + ')} minutes · {l.automatic?'Automatic':'Manual'}</p></section></div>
+ <label className="auto"><input type="checkbox" disabled={l.halted} checked={l.automatic} onChange={()=>action('auto')}/>Auto average · last 5 visits</label><p>{l.history.length?l.history.join(' + ')+' min':'No completed visits yet'} · {l.automatic?'Automatic':'Manual'}</p></section></div>
  <section className="card panel"><div className="spread"><h2>{l.halted?'Calls stopped':'Room controls'}</h2>
  <div className="row"><button className="soft" disabled={!l.missed.length||l.halted} onClick={()=>action('recall',l.missed[0])}>Recall {l.missed[0]||'missed'}</button>
  <button className={l.halted?'primary':'soft emergency'} onClick={()=>action(l.halted?'unhalt':'halt')}>{l.halted?'Resume calls':'Emergency halt'}</button></div></div>
@@ -320,7 +322,7 @@ function App(){
  <div className="row"><label>Visit length <input aria-label="Visit minutes" type="number" min={Math.max(1,l.elapsed)} max={30} placeholder={String(l.elapsed||m)} value={duration} onChange={ev=>U(ev.target.value)} onBlur={()=>duration&&U(String(Math.max(limit(+duration),l.elapsed)))}/> min</label>
  <label>Break <input aria-label="Break minutes" type="number" value={delay||''} min="1" max="30" onChange={ev=>D(+ev.target.value)} onBlur={()=>D(limit(delay))}/> min</label>
  <button className="soft" disabled={!live} onClick={()=>action('pause',delay)}><Pause/>Start break</button></div>
- <p>The visit timer is separate from the booking clock. It advances only when you press +1 min or finish a visit. Each minute reduces the remaining break or wait. Call next records the visit length you enter, or uses elapsed time or the average.</p></section>
+ <p>The visit timer counts whole minutes after the patient is called and checked in, up to 30 minutes. Use +1 min or enter a visit length to simulate a longer visit. Missed calls do not affect the average.</p></section>
  <section className="card panel"><div className="spread"><h2>Patient preview</h2>{select}</div><p role="status">{!id?'No tokens issued yet.':<>{id} · Room {rooms[room]} · {missing?'Missed':e.status==='halted'?'Calls halted':e.status==='done'?'Visit complete':e.status==='serving'?'Your turn':e.ahead+' ahead · '+e.wait+' min wait'}</>}</p></section>
  <section className="card panel"><h2>Missed tokens ({l.missed.length})</h2><p>Returning patients rejoin behind up to two active patients, including the person being seen.</p>
  {l.missed.map(x=><div className="spread line" key={x}><b>{x}</b><div className="row"><button className="soft" disabled={l.halted} onClick={()=>action('recall',x)}>Recall next</button><button className="soft" disabled={l.halted} onClick={()=>action('return',x)}>Rejoin queue</button>{cancelButton(x)}</div></div>)}</section>
