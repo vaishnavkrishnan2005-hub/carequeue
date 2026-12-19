@@ -4,7 +4,7 @@ import React,{useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LockKeyhole,LogOut,UserRound,Stethoscope,RotateCcw,MapPin,Clock3,Radio,Ticket,UsersRound,Calculator,Minus,Plus,Check,X,BellRing,FlaskConical,Hospital,Timer,Grid3x3,Monitor,ChartColumn,Volume2,QrCode,Delete,Printer,Pause,Play,Languages,ChevronDown} from 'lucide-react'
 import {useQueue} from './local'
-import {bookingOpen,clinicEnd,openForBooking,minute,midnight,slots,expected,clock,rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
+import {bookingOpen,clinicStart,clinicEnd,openForBooking,minute,midnight,slots,expected,clock,rooms,clinics,all,avg,estimate,where,limit, type State,type Line} from './queue'
 import QR from 'qrcode-generator'
 import jsQR from 'jsqr'
 const routes=['patient','staff','kiosk','display','admin']
@@ -108,7 +108,7 @@ function Progress({l,id}:any){
  {l.missed.includes(id)&&<p className="tracking">{id} is on the missed list. Staff can restore it.</p>}
  <details><summary><Calculator/> How it’s calculated <ChevronDown/></summary>
  {e.status==='halted'?<p>Estimates resume when the doctor restarts the queue.</p>:e.status==='missed'?<p>There is no estimate until the token rejoins.</p>:e.status==='done'?<p>Completed consultations have no waiting time.</p>:<><p>Count everyone ahead in service order, including the current patient. Subtract time already spent on the current visit, then add the remaining break.</p>
-  {l.session&&!l.session.started||l.session?.places[id]?.fixed?<p>Estimates include the scheduled start, reserved slots and any preferred time. The doctor’s first call sets the actual start.</p>:<h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>}
+  {l.session&&!l.session.started||l.session?.places[id]?.fixed?<p>Estimates start at 9 AM and count patients ahead. A preferred time can move your call later. The doctor’s first call sets the actual start.</p>:<h3>{e.ahead} × {m} min − {e.ahead?Math.min(l.elapsed,m):0} min + {l.delay} min = {e.wait} min</h3>}
  <p>{l.automatic?'The mean of the last five consultation lengths is rounded to the nearest minute.':'Staff set the average consultation time.'} The simulation clock advances with staff actions. Actual visits can take longer.</p></>}
  </details></section>
 }
@@ -190,6 +190,7 @@ function App(){
   prompt.current?.scrollIntoView({behavior:'smooth',block:'center'})
   navigator.vibrate?.([140,70,140])
  },[due,view,id,busy,stale,place?.tries,s.version,ap?.now])
+ const beforeClinic=!!l.session&&l.session.now<midnight(l.session.now)+clinicStart*minute
  const current=l.list[0],live=!!current&&!l.delay&&!l.halted,m=slider??avg(l)
  const restricted=view===1||view===4
  const previousRound=useRef(s.round)
@@ -257,7 +258,7 @@ function App(){
  <p>{waiting&&ap&&!ap.started?'Consultation not started. Times are estimates until the doctor calls the first patient.':info.msg}</p></>}</div></section>
  {id&&ap&&place&&(waiting||missing||a.halted)&&<section className="card panel arrival">
  <div className="spread"><h2>{ap.started?'Consultation started · '+clock(ap.started):'Consultation not started'}</h2><strong>{place.arrived?'Checked in':missing?'Missed turn':place.eta>ap.now?'On the way':'Awaiting check-in'}</strong></div>
- {!missing&&!a.halted&&<div className="times"><div>Expected consultation<b>{clock(when)}</b></div><div>Recommended arrival<b>{arrival<=ap.now?'Now':clock(arrival)}</b></div></div>}
+ {!missing&&!a.halted&&<div className="times"><div>Expected consultation · IST<b>{clock(when)}</b></div><div>Recommended arrival<b>{arrival<=ap.now?'Now':clock(arrival)}</b></div></div>}
  {place.fixed&&!missing&&<p>Preferred time · {clock(place.at)} IST</p>}
  {canCheck&&<div ref={prompt} className={due?'prompt':''} role="status"><h3>{missing?'Arrived? Rejoin with your original token': ['Have you arrived at the hospital?','ആശുപത്രിയിൽ എത്തിയോ?','क्या आप अस्पताल पहुँच गए हैं?'][g]}</h3>
  {place.eta>ap.now&&<p>Expected arrival · {clock(place.eta)}. Confirm when you arrive.</p>}
@@ -286,10 +287,10 @@ function App(){
  <fieldset disabled={locked} className="desk">
   {l.session&&<section className="card panel reservation"><div className="spread"><h2>{l.session.started?'Consultation started · '+clock(l.session.started):'Consultation not started'}</h2>
  <label>Walk-in share <select value={l.session.share} onChange={ev=>action('share',Number(ev.target.value))}>{[10,20,30,40,50,60,70,80,90].map(x=><option key={x} value={x}>{x}% walk-in · {100-x}% online</option>)}</select></label></div>
- <p>Room {rooms[r]} · The first slot is reserved for walk-ins. Changes affect only unbooked slots. Next calls the first eligible patient. Empty slots are skipped.</p></section>}
+ <p>Room {rooms[r]} · The first time slot is reserved for walk-ins. Token numbers follow booking order. Changes affect only unbooked slots. Next calls the first eligible patient. Empty slots are skipped.</p></section>}
  <div className="staff-controls"><section className="call-panel">
  <div className="current-row"><div><div className="hero-label"><Radio/>{l.halted?'Emergency halt':l.delay?'On break':l.session&&!l.session.started?'Awaiting doctor':'Now serving'}</div><strong>{l.delay?l.delay+' min':current||(l.session&&!l.session.started?'ABC'[r]+'000':'Idle')}</strong></div><div className="up-next">Next up<b>{l.list[1]||'—'}</b></div></div>
- <button className="call-button" disabled={l.halted||!current&&!l.session} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':l.delay?'Resume queue':!current?l.session&&!l.session.started?'Start consultation':'Call next token':l.list.length===1?'Finish queue':'Call next token'}</button>
+ <button className="call-button" disabled={l.halted||beforeClinic||!current&&!l.session} onClick={()=>{if(l.delay)action('resume');else{action('next',Number(duration));U('')}}}><BellRing/>{l.halted?'Calls halted':beforeClinic?'Starts at 9:00 AM':l.delay?'Resume queue':!current?l.session&&!l.session.started?'Start consultation':'Call next token':l.list.length===1?'Finish queue':'Call next token'}</button>
  <div className="row sub"><button disabled={!live} onClick={()=>{action('miss');U('')}}>Mark absent</button><button disabled={!live} onClick={async()=>{if(await action('repeat'))N('Repeat sent for '+current)}}>Repeat</button><button disabled={!current||l.halted} onClick={()=>action('tick')}>+1 min</button></div></section>
  <section className="card duration"><h2><Timer/>Average consultation</h2>
  <div className="stepper"><button aria-label="Decrease average" disabled={l.halted||m<=1} onClick={()=>action('duration',m-1)}><Minus/></button><output>{m} <span>min</span></output><button disabled={l.halted||m>=30} aria-label="Increase average" onClick={()=>action('duration',m+1)}><Plus/></button></div>
@@ -327,8 +328,8 @@ function App(){
  {!hardware&&<label className="time-select">Preferred consultation time · IST
  <select aria-label="Preferred consultation time" className="booking-room" value={pref} disabled={busy} onChange={ev=>P(+ev.target.value)}><option value={0}>No preference · earliest available</option>
  {unavailable&&pref>0&&<option disabled value={pref}>Time taken · choose again</option>}
- {choices.map(x=><option value={x.at} key={x.at}>{clock(x.at)} · {x.token}</option>)}</select></label>}
- {!hardware&&!closed&&<p role="status">{choices.length?'9:00 AM start · '+avg(bookLine)+' min per token. '+(!pref?'Earliest available · '+clock(choices[0].at)+' · '+choices[0].token:''):'No online slots left today in this room. Try another room.'}</p>}
+ {choices.map(x=><option value={x.at} key={x.at}>{clock(x.at)}</option>)}</select></label>}
+ {!hardware&&!closed&&<p role="status">{choices.length?'9:00 AM start · '+avg(bookLine)+' min per token. '+(!pref?'Your token number is assigned when booking is confirmed.':'Your preferred time determines when you can be called.'):'No online slots left today in this room. Try another room.'}</p>}
  <p>{bookLine.session?.started?'Consultation started':'Consultation not started · scheduled for 9:00 AM'}. {session?.share}% of slots are reserved for walk-ins. Times may change if the doctor starts late.</p>
  <p>{['Please arrive 15 minutes early and check in on this page.','15 മിനിറ്റ് നേരത്തെ എത്തി ഈ പേജിൽ അറിയിക്കുക.','कृपया 15 मिनट पहले आकर इस पेज पर पुष्टि करें।'][g]}</p>
  {bookingPaused&&<p role="status">{pendingBook?pendingNotice:closed?hoursMessage:patientNotice}</p>}

@@ -17,7 +17,7 @@ export function estimate(l:Line,id:string){
  const ahead=i>0&&!l.list[0]?i-1:i
  if(ahead<0)return {ahead:0,wait:0,status:l.missed.includes(id)?'missed':l.done.includes(id)?'done':'unknown'}
  if(l.halted)return {ahead,wait:0,status:'halted'}
- if(l.session&&i>0)return {ahead,wait:Math.max(0,Math.ceil((expected(l,id)-l.session.now)/minute)),status:'waiting'}
+ if(l.session&&i>0&&id!=='new')return {ahead,wait:Math.max(0,Math.ceil((expected(l,id)-l.session.now)/minute)),status:'waiting'}
  return {ahead,wait:Math.max(0,ahead*avg(l)- (ahead?Math.min(l.elapsed,avg(l)):0))+l.delay,status:ahead?'waiting':l.delay?'paused':'serving'}
 }
 export const limit=(n:number,max=30)=>Math.min(max,Math.max(1,Math.round(n)||1))
@@ -111,7 +111,7 @@ export function schedule(s:State,now:number,shares=[50,50,50]){
  const day=midnight(now)
  for(const [r,l] of s.lines.entries()){
   const anchor=day+clinicStart*minute
-  const session:Session={day,now,started:l.list[0]?now:0,anchor,share:shares[r],step:avg(l),through:s.floor[r],places:{}}
+  const session:Session={day,now,started:l.list[0]?now:0,anchor,share:shares[r],step:avg(l),through:0,places:{}}
   l.session=session
   for(const [i,t] of all(l).entries()){
    const index=+t.slice(1)
@@ -122,10 +122,10 @@ export function schedule(s:State,now:number,shares=[50,50,50]){
  }
  return s
 }
-export function slots(l:Line,r:number,walk=false,heldTime=0){
+export function slots(l:Line,_r:number,walk=false,heldTime=0){
  const a=l.session
  if(!a)return []
- const result:{token:string,at:number,index:number}[]=[]
+ const result:{at:number,index:number}[]=[]
  // The published grid starts at 09:00, independently of resets or the first call.
  const start=a.day+clinicStart*minute,step=avg(l)*minute
  const occupied=new Set(Object.values(a.places).map(p=>p.index))
@@ -138,7 +138,7 @@ export function slots(l:Line,r:number,walk=false,heldTime=0){
   if(times.has(at))continue
   if(!walk&&at<=a.now&&at!==heldTime)continue
   if(walk&&at+step<=a.now)continue
-  result.push({token:'ABC'[r]+String(i).padStart(3,'0'),at,index:i})
+  result.push({at,index:i})
  }
  return result
 }
@@ -147,17 +147,26 @@ export function expected(l:Line,id:string){
  if(!a||!p)return 0
  const index=l.list.indexOf(id)
  const waiting=Math.max(0,index-(l.list[0]?0:1))
- const live=a.now+(Math.max(0,waiting*avg(l)-l.elapsed)+l.delay)*minute
+ // Empty reservations do not count as patients. Before opening, count
+ // actual patients from 09:00 IST. A preferred time remains a lower bound.
+ const opening=midnight(a.now)+clinicStart*minute
+ const live=Math.max(a.now,opening)+(Math.max(0,waiting*avg(l)-l.elapsed)+l.delay)*minute
  const delay=Math.max(0,(a.started||a.now)-(p.baseline??a.anchor))
  const planned=p.at+delay
- return Math.max(live,p.eta,!a.started||p.fixed?planned:0)
+ return Math.max(live,p.eta,p.fixed?planned:0)
 }
 function allocate(s:State,r:number,source:string,preferred:number,chosenTime:number){
  const l=s.lines[r],a=l.session!,walk=source==='walk-in'
  const options=slots(l,r,walk,chosenTime)
  const chosen=chosenTime?options.find(x=>x.at===chosenTime):options[0]
  if(!chosen){s.sel='';return}
- const t=chosen.token
+ // Token numbers count successful issues. Time-slot indexes only decide
+ // reservation eligibility and service order, even after a transfer.
+ const prefix='ABC'[r]
+ const last=Math.max(s.floor[r],...s.lines.flatMap(all).filter(t=>t[0]===prefix).map(t=>+t.slice(1)))
+ if(last>=999){s.sel='';return}
+ s.floor[r]=last+1
+ const t=prefix+String(last+1).padStart(3,'0')
  s.sel=t;s.source[t]=source
  a.places[t]={index:chosen.index,at:chosen.at,baseline:Math.max(a.day+clinicStart*minute,a.now),fixed:!!preferred,arrived:walk,eta:0,tries:0}
  const pos=l.list.findIndex((x,i)=>i>0&&a.places[x]?.index>chosen.index)

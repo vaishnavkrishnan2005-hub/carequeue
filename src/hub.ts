@@ -1,6 +1,6 @@
 // Hub protocol v2. Only the ESP32 may allocate in hardware mode. The cloud
 // applies a contiguous, idempotent stream of operations from its journal.
-import {update,all,slots,type State} from './queue.ts'
+import {update,all,slots,midnight,minute,clinicStart,type State} from './queue.ts'
 export type Pending={slot?:number,preferred?:number,key:string,room:number,due:number,order:number,walk?:boolean,onlineDeadline?:number}
 export type Hub={supportsCancel?:boolean,uid:string,ack:number,seen:number,ready:boolean,drain:boolean}
 export type Device={seen:number,backup:boolean}
@@ -31,7 +31,7 @@ export function changeMode(d:Doc,value:string,r:number,now:number){
   if(link(d,now)!=='offline')throw Error('Recovery requires an unreachable hub.')
   // A powered-off master may have printed up to one full unsent journal.
   d.q.floor=[0,1,2].map(i=>Math.min(999,last(d.q,i)+journalLimit))
-  d.q.lines.forEach((l,i)=>{if(l.session)l.session.through=Math.max(l.session.through,d.q.floor[i])})
+
   for(const p of d.pending)d.tickets[p.key]='uncertain'
   d.pending=[];d.withdraw=[]
   value='desk'
@@ -115,9 +115,9 @@ function automatic(d:Doc,b:any,now:number,mark:()=>void){
   if(a.results[id]){results[id]=a.results[id];continue}
   const l=d.q.lines[r]
   let result='rejected'
-  if(op==='walk'&&!b.backup&&(l.session?slots(l,r,true).length:last(d.q,r)<999)&&total(d.q,r)<cap){
+  if(op==='walk'&&!b.backup&&last(d.q,r)<999&&(!l.session||slots(l,r,true).length)&&total(d.q,r)<cap){
    d.q=update(d.q,'issue',r,'walk-in');result=d.q.sel
-  }else if(doctorKeys.includes(op)&&control(d,now).rooms[r]&&(op==='halt'||rev===l.changes)
+  }else if(doctorKeys.includes(op)&&(op!=='next'||!l.session||now>=midnight(now)+clinicStart*minute)&&control(d,now).rooms[r]&&(op==='halt'||rev===l.changes)
     &&l.halted===(op==='unhalt')&&(op!=='recall'||l.missed.length)
     &&(!['next','miss','repeat'].includes(op)||((l.list[0]||op==='next'&&l.session)&&!l.delay))){
    d.physical??={}

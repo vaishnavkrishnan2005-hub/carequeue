@@ -1,6 +1,6 @@
 // CareQueue prototype. A single optimistic transaction serializes all room changes.
 // This module runs only on the queue service. No credentials are built into Pages.
-import {initial,update,slots,schedule,midnight,minute,bookingOpen,openForBooking,clinicEnd,clock} from './queue.ts'
+import {initial,update,slots,schedule,midnight,minute,clinicStart,bookingOpen,openForBooking,clinicEnd,clock} from './queue.ts'
 type Role='guest'|'staff'|'doctor'|'counter'
 import {control,doctorKeys,sync,link,canBook,changeMode,last,cap,type Doc} from './hub.ts'
 export const fresh=(now?:number):Doc=>({schema:3,q:now===undefined?initial():schedule(initial(),now),pending:[],tickets:{},ops:{},devices:{},burst:[]})
@@ -117,7 +117,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
      if(value!=null&&(!Number.isSafeInteger(value)||value<=now||!open.some(x=>x.at===value)||held.some(p=>p.slot===value)))return err('Time unavailable. Select another slot.')
     }else if(value!=null)return err('Preferred times require automatic control.')
    }
-   if(l.session&&q.mode==='desk'?op==='issue'&&!slots(l,r,true).length:last(q,r)>=999)return err('Room full. Contact staff.')
+   if(last(q,r)>=999||(l.session&&q.mode==='desk'&&op==='issue'&&!slots(l,r,true).length))return err('Room full. Contact staff.')
    if(op==='issue'&&control(d,now).counter){
     // A desk walk-in is also a booking. Keep it separate from physical
     // tickets and ahead of online bookings in the same open window.
@@ -167,6 +167,7 @@ export function apply(d:Doc,b:any,role:Role,now:number,mark:()=>void){
     if(op==='move'&&r<2&&l.session?.places[value]?.fixed)return err('Cancel the preferred time before transferring.')
     if(op==='move'&&r<2&&q.lines[1-r].halted)return err('Destination halted.')
     if(op==='share'&&(!l.session||!Number.isInteger(value)||value<10||value>90||value%10||d.pending.some(x=>x.room===r)))return err('Choose 10–90% after pending bookings finish.')
+    if(op==='next'&&l.session&&now<midnight(now)+clinicStart*minute)return err('Consultations start at 9:00 AM IST.')
     if(['miss','repeat','next'].includes(op)&&((!l.list[0]&&!(op==='next'&&l.session))||l.delay))return err('No active consultation.')
     if(op==='unhalt'&&!l.halted)return err('Already running.')
     if(op==='halt'&&l.halted)return err('Already halted.')
@@ -223,10 +224,18 @@ export async function handle(req:Request,env:any,clock=Date.now){
   const now=clock()
   const d:Doc=row?JSON.parse(row.doc):fresh(now)
   let dirty=!row
-  if(d.q.mode==='desk'&&d.q.lines[0].session&&midnight(now)>d.q.lines[0].session.day&&
-    !d.pending.length&&!Object.keys(d.deskCommands||{}).length&&d.q.lines.every(l=>!l.list.some(Boolean)&&!l.missed.length&&!l.halted)){
-   const q=schedule(update(d.q,'reset'),now,d.q.lines.map(l=>l.session!.share))
-   Object.assign(d,fresh(),{q,devices:d.devices});dirty=true
+  // Expire the previous day's receipts and pending work atomically.
+  // An offline master must sync its journal before a new day can start.
+  if(d.q.mode==='desk'&&d.q.lines[0].session&&midnight(now)>d.q.lines[0].session.day){
+   const previous=d.q
+   const q=schedule(update(previous,'reset'),now,previous.lines.map(l=>l.session!.share))
+   q.lines.forEach((l,i)=>{
+    const old=previous.lines[i]
+    l.halted=old.halted
+    l.minutes=old.minutes;l.automatic=old.automatic;l.history=old.history
+   })
+   delete d.deskCommands;delete d.withdraw;delete d.physical;delete d.auto
+   Object.assign(d,fresh(),{q,archive:previous});dirty=true
   }
   if(!d.schema&&d.q.mode==='desk'){
    schedule(d.q,now);d.schema=3;d.q.version++;dirty=true
